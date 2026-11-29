@@ -668,6 +668,10 @@ in the folder. Keep data, tables and logs out of this repository: the report rea
 See `docs/m2_references.md` for the reference steps, `docs/m2_dedup_validation.md` for validation,
 statistics and benchmark.
 
+An experiment run apart from the pipeline, `src/handtyped_refs.py`, reads the reference lists that 81
+publications type by hand (no `.bib`, `.bbl` or `\bibitem`): 1,886 entries, 196 of their 218 Semantic Scholar
+references with an arXiv id matched. It does not change the Milestone 2 tables; see `docs/m2_handtyped_refs.md`.
+
 ### 8.7. Looking into the WARN rows
 
 After `validate_m2.py`, two read-only tools help decide whether a `WARN` is a source problem, a parser
