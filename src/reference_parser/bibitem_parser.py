@@ -380,10 +380,16 @@ def _fields(body: str, strings: dict) -> dict[str, str]:
     return fields
 
 
-def parse_bib(content: str, origin: str = "") -> list[dict]:
+def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> list[dict]:
     """Every entry of one .bib file. @comment and @preamble are skipped,
     @string abbreviations are expanded; a broken entry is skipped (logged)
-    and reading goes on at the next @."""
+    and reading goes on at the next @.
+
+    keep: the lower-case keys whose fields are needed (None: every entry).
+    An entry outside `keep` is still returned, with its key and type but empty
+    fields, so that counts and duplicate keys stay as before: a shared .bib of
+    100,000 entries cited 50 times no longer has 100,000 entries read field by
+    field only to be dropped as uncited. @string definitions are always read."""
     strings: dict[str, str] = {}
     entries = []
     content = _strip_bib_comments(content)
@@ -409,7 +415,10 @@ def parse_bib(content: str, origin: str = "") -> list[dict]:
         if not key or "=" in key:
             log.warning("%s: @%s without a key, skipped", origin or ".bib", kind)
             continue
-        fields = _fields(body[comma + 1:], strings) if comma >= 0 else {}
+        if keep is not None and key.lower() not in keep:
+            fields = {}
+        else:
+            fields = _fields(body[comma + 1:], strings) if comma >= 0 else {}
         entries.append({"citation_key": key, "source": "bib", "entry_type": kind, "fields": fields,
                         "raw": "", "label": None, "origin": origin})
     return entries
@@ -421,12 +430,44 @@ def _strip_bib_comments(content: str) -> str:
     return re.sub(r"(?m)^[ \t]*%.*$", "", content)
 
 
+def _read_bib_files(bib_files: dict[str, str] | None, cited: set[str] | None) -> tuple[dict[str, dict], int, int]:
+    """The .bib entries of one version by lower-case key (the first definition
+    of a key is kept), how many entries the files hold, and how many keys are
+    defined again.
+
+    cited: None reads the fields of every entry. Otherwise only the cited
+    entries are read field by field, plus the entries they reach through
+    crossref, which lend their fields even when they are not cited (and a
+    parent may have its own parent). When a pass meets a crossref to an entry
+    whose fields were not read, the files are read again with it: crossref
+    is rare, so almost every version is read once."""
+    keep = None if cited is None else set(cited)
+    while True:
+        entries: dict[str, dict] = {}
+        total = duplicates = 0
+        for path, content in (bib_files or {}).items():
+            for e in parse_bib(content or "", path, keep):
+                total += 1
+                k = e["citation_key"].lower()
+                if k in entries:
+                    duplicates += 1
+                    continue
+                entries[k] = e
+        if keep is None:
+            return entries, total, duplicates
+        parents = {e["fields"].get("crossref", "").strip().lower() for e in entries.values()}
+        missing = {p for p in parents if p in entries} - keep
+        if not missing:
+            return entries, total, duplicates
+        keep |= missing
+
+
 def _crossref(entries: dict[str, dict]) -> None:
     """A field missing from an entry is taken from the entry its crossref names."""
     lower = {k.lower(): e for k, e in entries.items()}
     for e in entries.values():
         parent = lower.get(e["fields"].get("crossref", "").strip().lower())
-        if parent is None:
+        if parent is None or parent is e:  # crossref to itself: nothing to lend (and it raised before)
             continue
         for name, value in parent["fields"].items():
             if name == "title" and "booktitle" not in e["fields"]:
@@ -454,19 +495,11 @@ def parse(text: str, bib_files: dict[str, str]) -> list[dict]:
             continue
         by_key[k] = e
 
-    bib_entries: dict[str, dict] = {}
-    bib_total = 0
-    for path, content in (bib_files or {}).items():
-        for e in parse_bib(content or "", path):
-            bib_total += 1
-            k = e["citation_key"].lower()
-            if k in bib_entries:
-                duplicates += 1
-                continue
-            bib_entries[k] = e
+    keep_all = everything or not cited
+    bib_entries, bib_total, bib_duplicates = _read_bib_files(bib_files, None if keep_all else cited)
+    duplicates += bib_duplicates
     _crossref(bib_entries)
 
-    keep_all = everything or not cited
     uncited = 0
     for k, e in bib_entries.items():
         if not keep_all and k not in cited:

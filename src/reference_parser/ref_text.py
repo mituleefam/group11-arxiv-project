@@ -26,9 +26,37 @@ import unicodedata
 # ---------------------------------------------------------------------------
 
 
+# a backslash and the character after it (\{ \} \\ ...), or a brace
+_BRACE_TOKEN = re.compile(r"\\.|[{}]", re.S)
+
+
 def read_braced(s: str, i: int) -> tuple[str, int] | None:
     """(content, end) of the brace group opening at s[i]; end is just after
-    the closing brace. None when s[i] is not "{" or the group never closes."""
+    the closing brace. None when s[i] is not "{" or the group never closes.
+
+    The regular expression jumps from one brace (or escaped character) to the
+    next, so the text between braces is skipped in C instead of being walked
+    one character at a time in Python; the result is the same as the walk
+    (_read_braced_walk), which large .bib files made the slowest part of M2."""
+    if i < 0:
+        return _read_braced_walk(s, i)
+    if i >= len(s) or s[i] != "{":
+        return None
+    depth = 0
+    for m in _BRACE_TOKEN.finditer(s, i):
+        c = m.group()
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return s[i + 1:m.start()], m.end()
+    return None
+
+
+def _read_braced_walk(s: str, i: int) -> tuple[str, int] | None:
+    """The character-by-character version of read_braced (kept for negative
+    indexes and as the reference the tests compare read_braced with)."""
     if i >= len(s) or s[i] != "{":
         return None
     depth, j = 0, i

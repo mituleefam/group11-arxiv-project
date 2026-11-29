@@ -208,6 +208,9 @@ structured sources, renaming every `\cite` variant, and a 2-version publication 
 Performance (measured in a sandbox): 1 version with 3,000 `.bib` entries + 300 `\bibitem`s,
 and the deduplication of 4 versions (5,200 rows), take about 0.7 seconds.
 
+`python src/tests/m2/test_bib_speed.py` (8 tests) checks that the faster reading of large `.bib` files
+(section 10) gives the same references as before.
+
 ## 9. Adding `.bbl` files to a corpus already crawled (`fetch_bbl.py`)
 
 The first crawl kept only `.tex` and `.bib`. This script downloads again only the versions that have citations
@@ -231,3 +234,53 @@ It can be run again: versions that already have a `.bbl` are not selected any mo
 - `dedup_bibtex.py` does not use non-distinctive titles such as `(ATLAS Collaboration)`, `accessed...` or strings of numbers as grounds for merging. Titles with different model versions (`GPT-5.4` / `GPT-4 Turbo` / `GPT-3.5`) are not merged just because their keys look alike. The same citation key used for two different documents still needs manual review, since a global `\cite` rename cannot be inferred reliably.
 - `bibtex_converter.py` expands some astronomy journal-name macros in the `journal` field and accepts years from 1600 to the current year + 1, so the start of an arXiv ID is not taken for a year.
 - See `src/tests/m2/test_full_fixes.py` to reproduce the regression tests.
+
+## 10. Large `.bib` files (2026-11)
+
+**What the group benchmark showed.** In the Colab run of the five ranges (data of the report, `data/m2/papers.csv.gz`),
+25 publications out of 25,000 (0.1%) took 10.6% of the parse time, up to 134 s for one publication against a
+median of 0.37 s. Their size does not explain it (correlation 0.26 with the number of characters); what they share
+is a `.bib` file of 80,000–170,000 entries (a group's shared bibliography) of which they cite about 100. Over the
+whole corpus, 5.51 million of the 6.87 million `.bib` entries read were dropped as uncited, and the publications
+with more than 1,000 `.bib` entries took 18.9% of the parse time.
+
+**Why.** `parse_bib` read every entry field by field before `parse` dropped the uncited ones, and each field went
+through `read_braced`, which walked the text one character at a time in Python. A version re-read the whole file.
+
+**Change** (same output, less work):
+
+| Where | Before | After |
+|---|---|---|
+| `ref_text.read_braced` | a Python loop over every character | a regular expression jumps from one brace (or `\x` escape) to the next; the text between braces is skipped in C. Same result: `_read_braced_walk` keeps the old loop, and the tests compare both on random strings |
+| `bibitem_parser.parse_bib(content, origin, keep=None)` | fields of every entry | with `keep` (lower-case keys), the fields of the other entries are not read; the entries are still returned (key, type, empty fields), so `bib_entries_total`, `bib_uncited_dropped` and the duplicate count do not change. `@string` is always read. Without `keep` (as `diagnose_m2_warnings.py` calls it) nothing changes |
+| `bibitem_parser.parse` → `_read_bib_files` | – | passes the cited keys as `keep`, plus the entries they reach through `crossref` (a parent lends its fields even when it is not cited, and may have its own parent): a pass that meets a `crossref` to an entry not read yet reads the files again with it. With `\nocite{*}` or no `\cite`, every entry is read, as before |
+| `bibitem_parser._crossref` | an entry whose `crossref` names itself raised `RuntimeError` | such an entry is skipped (no publication of the group has one: no M2 failure) |
+
+**Checks.**
+- `src/tests/m2/test_bib_speed.py`: `read_braced` against the old loop on 3,000 random strings at every position;
+  `parse` against "read every entry" on 150 random documents (`@string`, `#`, crossref chains in both orders and
+  to itself, duplicate keys across two files, `(...)` entries, an unclosed entry, an `@` inside a value, `\nocite{*}`):
+  same entries and same `LAST_STATS`; only the cited entries are read field by field; crossref to uncited
+  grandparents.
+- All the M2 tests pass (183).
+- Real data, `pipeline_m2.py --force` with the code of `main` and with this change:
+  - range 2605.12338–2605.17337 (5,000 publications): the `elements` (2,513,189 rows), `hierarchy` (3,340,065) and
+    `bibtex` (223,638) tables are identical;
+  - the 16 publications of range 2512.13231–2512.18230 with more than 5,000 `.bib` entries: every file of
+    `parsed/` is identical.
+
+**Time** (a 4-core Windows laptop, one worker, the sum of the `seconds` of `logs/parse_log.csv`; local times,
+not the Colab benchmark):
+
+| Publications | Old | New |
+|---|---|---|
+| the 16 of range 2512.13231–2512.18230 with > 5,000 `.bib` entries, old and new code run in turn, the order swapped from one publication to the next | 310.6 s | **57.9 s** (5.4× faster) |
+| the slowest of them, 2512.16378 (4 versions, 339,597 `.bib` entries read, 348 used) | 86.7 s | **11.4 s** |
+| 400 random publications of range 2605.12338–2605.17337, 8 batches of 50, new code first in each batch | 116.2 s | 97.9 s |
+
+With the old code first in each batch, the same 400 publications gave 182.0 s against 105.0 s: the first run
+of a batch also reads the files from disk, so that order favours the new code and the table keeps the other one.
+A sequential run of the whole range (old code, then new code half an hour later) was not usable for timing: the
+second run was 1.1–1.5 times slower on the same publications, including those whose `.bib` the change does not
+touch. The official figure should come from the Colab benchmark (`benchmark_m2.py`, CPU-only), run again with
+this code.
