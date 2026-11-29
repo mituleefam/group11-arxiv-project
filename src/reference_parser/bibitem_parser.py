@@ -40,7 +40,7 @@ from __future__ import annotations
 import logging
 import re
 
-from reference_parser.ref_text import read_braced, read_bracketed, skip_spaces, strip_tex_comments
+from reference_parser.ref_text import read_braced, read_bracketed, read_parened, skip_spaces, strip_tex_comments
 
 log = logging.getLogger("m2.references")
 
@@ -393,18 +393,18 @@ def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> l
     strings: dict[str, str] = {}
     entries = []
     content = _strip_bib_comments(content)
+    inside_until = -1  # end of the furthest entry read so far: an @ before it lies inside that entry
     for m in _ENTRY.finditer(content):
         kind = m.group(1).lower()
         open_at = m.end() - 1
-        if m.group(2) == "{":
-            group = read_braced(content, open_at)
-        else:
-            close = content.find(")\n", open_at)
-            group = (content[open_at + 1:close], close + 1) if close > 0 else None
+        group = read_braced(content, open_at) if m.group(2) == "{" else read_parened(content, open_at)
         if group is None:
             log.warning("%s: entry @%s at %d is not closed, skipped", origin or ".bib", kind, m.start())
             continue
         body = group[0]
+        if m.start() < inside_until and not _starts_line(content, m.start()) and not _looks_like_entry(kind, body):
+            continue  # text of a value, as "Proceedings of the @WMT{'}17" in a title: not an entry
+        inside_until = max(inside_until, group[1])
         if kind in ("comment", "preamble"):
             continue
         if kind == "string":
@@ -422,6 +422,31 @@ def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> l
         entries.append({"citation_key": key, "source": "bib", "entry_type": kind, "fields": fields,
                         "raw": "", "label": None, "origin": origin})
     return entries
+
+
+_FIELD_START = re.compile(r"[A-Za-z][\w\-:.+/]*\s*=")
+
+
+def _starts_line(content: str, at: int) -> bool:
+    """Only spaces between the line start (\\n or \\r) and `at`."""
+    start = max(content.rfind("\n", 0, at), content.rfind("\r", 0, at)) + 1
+    return not content[start:at].strip()
+
+
+def _looks_like_entry(kind: str, body: str) -> bool:
+    """Whether an @word{...} met inside the entry before, in the middle of a
+    line, is an entry of its own. Such an @ is a real entry when a missing
+    brace of the entry before swallowed it (it has a key, a comma and
+    name = value; an @ at the start of a line always counts, as before), and
+    text of a value otherwise: "@WMT{'}17" in an ACL Anthology booktitle,
+    "@Edo{\\dots}" in a note."""
+    if kind in ("comment", "preamble"):
+        return True
+    if kind == "string":
+        return bool(_FIELD_START.match(body.lstrip()))
+    comma = body.find(",")
+    key = body[:comma].strip() if comma > 0 else ""
+    return bool(key) and "=" not in key and bool(_FIELD_START.search(body, comma + 1))
 
 
 def _strip_bib_comments(content: str) -> str:
@@ -463,16 +488,33 @@ def _read_bib_files(bib_files: dict[str, str] | None, cited: set[str] | None) ->
 
 
 def _crossref(entries: dict[str, dict]) -> None:
-    """A field missing from an entry is taken from the entry its crossref names."""
+    """A field missing from an entry is taken from the entry its crossref names.
+
+    A parent is completed from its own parent first, so a child gets the
+    fields of the whole chain whatever the order of the entries in the file
+    (before, a grandparent's fields reached the child only when the parent
+    came first). A chain that comes back to an entry of its own (a crossref
+    to itself, or A -> B -> A) stops there instead of looping."""
     lower = {k.lower(): e for k, e in entries.items()}
-    for e in entries.values():
-        parent = lower.get(e["fields"].get("crossref", "").strip().lower())
-        if parent is None or parent is e:  # crossref to itself: nothing to lend (and it raised before)
-            continue
-        for name, value in parent["fields"].items():
-            if name == "title" and "booktitle" not in e["fields"]:
-                e["fields"]["booktitle"] = value
-            e["fields"].setdefault(name, value)
+    parent_key = {k: e["fields"].get("crossref", "").strip().lower() for k, e in lower.items()}
+    done: set[str] = set()
+    for start in lower:
+        chain, on_chain, k = [], set(), start
+        while k in lower and k not in done and k not in on_chain:
+            chain.append(k)
+            on_chain.add(k)
+            k = parent_key[k]
+        for i in range(len(chain) - 1, -1, -1):  # the oldest ancestor first
+            key = chain[i]
+            parent = parent_key[key]
+            # no parent, or a parent further down this same chain (a loop): nothing to lend
+            if parent in lower and parent != key and not (parent in on_chain and chain.index(parent) <= i):
+                e = lower[key]
+                for name, value in lower[parent]["fields"].items():
+                    if name == "title" and "booktitle" not in e["fields"]:
+                        e["fields"]["booktitle"] = value
+                    e["fields"].setdefault(name, value)
+            done.add(key)
 
 
 # ---------------------------------------------------------------------------

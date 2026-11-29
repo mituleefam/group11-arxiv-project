@@ -5,6 +5,7 @@ functions on strings, used by bibitem_parser, bibtex_converter,
 dedup_bibtex and citation_updater.
 
     read_braced(s, i)      the {...} group that starts at s[i] (nested, \\{ escaped)
+    read_parened(s, i)     the (...) body of a .bib entry written @type( ... )
     read_bracketed(s, i)   the [...] group that starts at s[i] (braces protect ])
     split_top(s, sep_re)   split at a separator that is outside every brace group
     strip_tex_comments(s)  remove % comments (not \\%, not inside \\url{...})
@@ -50,6 +51,40 @@ def read_braced(s: str, i: int) -> tuple[str, int] | None:
         elif c == "}":
             depth -= 1
             if depth == 0:
+                return s[i + 1:m.start()], m.end()
+    return None
+
+
+# inside a .bib entry written @type( ... ): an escaped character, a brace, a quote or a parenthesis
+_PAREN_TOKEN = re.compile(r'\\.|[{}"()]', re.S)
+
+
+def read_parened(s: str, i: int) -> tuple[str, int] | None:
+    """(content, end) of the (...) body of a .bib entry opening at s[i], as
+    BibTeX reads @article( ... ): the ) that closes it is outside every {...}
+    group and outside "..." values. None when s[i] is not "(" or it never
+    closes (the end of the file without a newline, a space after the ) and
+    \\r line ends are all fine)."""
+    if i < 0 or i >= len(s) or s[i] != "(":
+        return None
+    braces, parens, quoted = 0, 0, False
+    for m in _PAREN_TOKEN.finditer(s, i):
+        c = m.group()
+        if c == "{":
+            braces += 1
+        elif c == "}":
+            braces = max(braces - 1, 0)
+        elif braces:
+            continue
+        elif c == '"':
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif c == "(":
+            parens += 1
+        elif c == ")":
+            parens -= 1
+            if parens == 0:
                 return s[i + 1:m.start()], m.end()
     return None
 
