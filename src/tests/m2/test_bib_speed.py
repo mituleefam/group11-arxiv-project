@@ -13,6 +13,7 @@ These tests compare both with the previous behaviour on random input.
 from __future__ import annotations
 
 import random
+import re
 import sys
 import time
 import unittest
@@ -83,6 +84,19 @@ class ReadBracedTest(unittest.TestCase):
             for i in range(-2, len(s) + 2):
                 self.assertEqual(outcome(read_braced, s, i), outcome(_read_braced_walk, s, i), (s, i))
 
+    def test_one_pass_ends_are_read_braced(self):
+        """bibitem_parser._brace_ends (one pass for a whole file) against read_braced at every "{"."""
+        rng = random.Random(9)
+        texts = [random_bib(rng, 60) for _ in range(30)]
+        texts += ["".join(rng.choice("ab{}\\ \n@x,") for _ in range(rng.randrange(0, 80))) for _ in range(3000)]
+        for s in texts:
+            # every "{" that is not escaped (an entry's "{" follows a letter or a space, never a backslash)
+            opens = {m.start() for m in re.finditer(r"\\.|\{", s, re.S) if m.group() == "{"}
+            ends = bibitem_parser._brace_ends(s, opens)
+            for i in opens:
+                group = read_braced(s, i)
+                self.assertEqual(ends.get(i), group[1] if group else None, (s, i))
+
     def test_examples(self):
         self.assertEqual(read_braced("{a{b}c}d", 0), ("a{b}c", 7))
         self.assertEqual(read_braced("{a\\}b}", 0), ("a\\}b", 6))
@@ -141,15 +155,22 @@ class CitedEntriesOnlyTest(unittest.TestCase):
         self.assertEqual([e["fields"] for e in entries], [{"title": "T"}, {"title": "U"}])
 
     def test_large_file_is_fast(self):
-        """A 50,000-entry .bib cited 100 times: far below the old cost (about 6 s here)."""
+        """A 20,000-entry .bib cited 100 times takes well under half the time of reading every entry
+        (\\nocite{*}) on the same machine: a ratio, not a number of seconds, so a slow machine does not fail it."""
         rng = random.Random(3)
         bib = "".join(f"@article{{key{i},\n  author = {{Last{i}, First and Other, A.}},\n  title = {{{{A study {i}}}}},\n"
-                      f"  journal = {{Phys. Rev. D}},\n  year = {{{1990 + i % 35}}}\n}}\n" for i in range(50000))
-        text = DOC % ("\\cite{%s}" % ",".join(f"key{i}" for i in rng.sample(range(50000), 100)))
-        started = time.perf_counter()
-        entries = parse(text, {"refs.bib": bib})
-        self.assertEqual(len(entries), 100)
-        self.assertLess(time.perf_counter() - started, 3.0)
+                      f"  journal = {{Phys. Rev. D}},\n  year = {{{1990 + i % 35}}}\n}}\n" for i in range(20000))
+        cites = DOC % ("\\cite{%s}" % ",".join(f"key{i}" for i in rng.sample(range(20000), 100)))
+
+        def seconds(text):
+            started = time.perf_counter()
+            entries = parse(text, {"refs.bib": bib})
+            return time.perf_counter() - started, len(entries)
+
+        every, n_every = seconds(DOC % "\\nocite{*}")
+        cited, n_cited = seconds(cites)
+        self.assertEqual((n_every, n_cited), (20000, 100))
+        self.assertLess(cited, every / 2)
 
 
 if __name__ == "__main__":

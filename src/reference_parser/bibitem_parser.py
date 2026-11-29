@@ -40,7 +40,8 @@ from __future__ import annotations
 import logging
 import re
 
-from reference_parser.ref_text import read_braced, read_bracketed, read_parened, skip_spaces, strip_tex_comments
+from reference_parser.ref_text import (_BRACE_TOKEN, read_braced, read_bracketed, read_parened, skip_spaces,
+                                      strip_tex_comments)
 
 log = logging.getLogger("m2.references")
 
@@ -394,10 +395,16 @@ def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> l
     entries = []
     content = _strip_bib_comments(content)
     inside_until = -1  # end of the furthest entry read so far: an @ before it lies inside that entry
-    for m in _ENTRY.finditer(content):
+    heads = list(_ENTRY.finditer(content))
+    ends = _brace_ends(content, {m.end() - 1 for m in heads if m.group(2) == "{"})
+    for m in heads:
         kind = m.group(1).lower()
         open_at = m.end() - 1
-        group = read_braced(content, open_at) if m.group(2) == "{" else read_parened(content, open_at)
+        if m.group(2) == "{":
+            end = ends.get(open_at)
+            group = (content[open_at + 1:end - 1], end) if end else None
+        else:
+            group = read_parened(content, open_at)
         if group is None:
             log.warning("%s: entry @%s at %d is not closed, skipped", origin or ".bib", kind, m.start())
             continue
@@ -422,6 +429,24 @@ def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> l
         entries.append({"citation_key": key, "source": "bib", "entry_type": kind, "fields": fields,
                         "raw": "", "label": None, "origin": origin})
     return entries
+
+
+def _brace_ends(content: str, opens: set[int]) -> dict[int, int]:
+    """For each position of `opens` (a "{" opening an entry), the end of its
+    {...} group, i.e. read_braced(content, i)[1]; a group that never closes
+    is missing. One pass over the braces of the file serves every entry:
+    with read_braced, each entry that lacks its closing brace read the file
+    again up to its end (a large .bib with a few broken entries was read
+    a few times over)."""
+    ends, stack = {}, []
+    for m in _BRACE_TOKEN.finditer(content):
+        if m.group() == "{":
+            stack.append(m.start())
+        elif m.group() == "}" and stack:
+            start = stack.pop()
+            if start in opens:
+                ends[start] = m.end()
+    return ends
 
 
 _FIELD_START = re.compile(r"[A-Za-z][\w\-:.+/]*\s*=")
@@ -499,16 +524,18 @@ def _crossref(entries: dict[str, dict]) -> None:
     parent_key = {k: e["fields"].get("crossref", "").strip().lower() for k, e in lower.items()}
     done: set[str] = set()
     for start in lower:
-        chain, on_chain, k = [], set(), start
-        while k in lower and k not in done and k not in on_chain:
+        chain, position, k = [], {}, start
+        while k in lower and k not in done and k not in position:
+            position[k] = len(chain)
             chain.append(k)
-            on_chain.add(k)
             k = parent_key[k]
+        if k in position:
+            log.warning("crossref loop: %s", " -> ".join(chain[position[k]:] + [k]))
         for i in range(len(chain) - 1, -1, -1):  # the oldest ancestor first
             key = chain[i]
             parent = parent_key[key]
             # no parent, or a parent further down this same chain (a loop): nothing to lend
-            if parent in lower and parent != key and not (parent in on_chain and chain.index(parent) <= i):
+            if parent in lower and parent != key and not (parent in position and position[parent] <= i):
                 e = lower[key]
                 for name, value in lower[parent]["fields"].items():
                     if name == "title" and "booktitle" not in e["fields"]:

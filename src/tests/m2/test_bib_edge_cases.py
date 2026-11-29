@@ -84,6 +84,38 @@ class AtInsideAnEntryTest(unittest.TestCase):
         self.assertEqual(keys(parse_bib(bib)), ["a", "b"])
 
 
+class CommentTest(unittest.TestCase):
+    """@comment{...} does not hide what it holds: BibTeX 0.99 reads the entries inside (to disable an entry one
+    removes its @). 2605.16246 wraps 10 entries in @Comment{ % UNUSED ... }, and its text cites 6 of them."""
+
+    def test_entry_inside_comment_is_read(self):
+        bib = ("@Comment{\n% UNUSED -- not cited\n@article{hastings1970, title = {Monte Carlo}, year = {1970}}\n}\n"
+               "@article{other, title = {O}}\n")
+        self.assertEqual(by_key(parse(DOC % "\\cite{hastings1970}", {"refs.bib": bib})),
+                         {"hastings1970": {"title": "Monte Carlo", "year": "1970"}})
+
+    def test_string_inside_comment_is_read(self):
+        bib = "@comment{\n@string{jp = {J. Phys.}}\n}\n@article{a, journal = jp, title = {T}}\n"
+        self.assertEqual(by_key(parse_bib(bib))["a"]["journal"], "J. Phys.")
+
+
+class LargeMalformedFileTest(unittest.TestCase):
+    def test_170000_entries_with_broken_ones(self):
+        """170,000 entries, one in 1,000 without its closing brace (it then runs over the next entries):
+        every cited entry that is not broken is found, with its fields."""
+        parts, cited = [], []
+        for i in range(170_000):
+            if i % 1000 == 7:
+                parts.append(f"@article{{broken{i}, title = {{No closing brace}}, year = {{2001}}\n")
+            else:
+                parts.append(f"@article{{k{i}, title = {{T {i}}}, year = {{{1990 + i % 30}}}}}\n")
+                if i % 1700 == 0:
+                    cited.append(f"k{i}")
+        entries = by_key(parse(DOC % ("\\cite{%s}" % ",".join(cited)), {"refs.bib": "".join(parts)}))
+        self.assertEqual(sorted(entries), sorted(cited))
+        self.assertEqual(entries["k1700"], {"title": "T 1700", "year": "2010"})
+
+
 class CrossrefTest(unittest.TestCase):
     def test_chain_child_first(self):
         """The child comes before its parent, the parent before the grandparent (software.bib of 2605.12445)."""
@@ -108,6 +140,15 @@ class CrossrefTest(unittest.TestCase):
         fields = by_key(parse(DOC % "\\cite{a,b}", {"refs.bib": bib}))
         self.assertEqual(fields["a"], {"title": "A", "crossref": "b", "journal": "J"})  # a takes from b
         self.assertEqual(fields["b"], {"journal": "J", "crossref": "a"})  # b would take back from a: the loop stops
+
+    def test_loop_in_the_other_order(self):
+        bib = ("@article{b, journal = {J}, crossref = {a}}\n"
+               "@article{a, title = {A}, crossref = {b}}\n")
+        with self.assertLogs("m2.references", "WARNING") as logs:
+            fields = by_key(parse(DOC % "\\cite{a,b}", {"refs.bib": bib}))
+        self.assertIn("crossref loop", logs.output[0])
+        self.assertEqual(fields["b"], {"journal": "J", "crossref": "a", "title": "A", "booktitle": "A"})  # b takes from a
+        self.assertEqual(fields["a"], {"title": "A", "crossref": "b"})  # a would take back from b: the loop stops
 
     def test_itself(self):
         """2605.16251 sapref.bib has one (Pressnitzer2005); it raised RuntimeError before."""

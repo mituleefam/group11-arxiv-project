@@ -313,6 +313,19 @@ included. The 6 others (`elements.json`, `hierarchy.json`) belong to 3 publicati
 laptop of the test cannot hold (a folder `aux` in 2605.15228 and 2605.15519; `Auditing_algorithm.tex` and
 `Auditing_Algorithm.tex` in 2605.15648), not to the `.bib` reading.
 
+**After a second review:**
+- *Entries inside `@comment{...}` are still read, on purpose.* BibTeX 0.99 reads them too (to disable an entry
+  one removes its `@`). 2605.16246 wraps 10 entries in `@Comment{ % UNUSED ... }` and its text cites 6 of them
+  (`hastings1970mcmc`, `metropolis1953equation`, ...): skipping the content of `@comment` would lose 6 real
+  references. Tests: `CommentTest`.
+- *One pass over the braces of a file* (`_brace_ends`) gives the end of every entry, the same as `read_braced`
+  at each `{` (tested on random files). Before, an entry without its closing brace read the file again up to
+  its end, once per such entry (109 unclosed entries in the two ranges); a 170,000-entry file with 170 broken
+  entries is now read in one pass (`LargeMalformedFileTest`).
+- A `crossref` loop is logged as a warning (`crossref loop: a -> b -> a`).
+- The speed test compares the cited-only reading with reading every entry on the same machine, instead of a
+  fixed number of seconds.
+
 **Time:** the 17 publications of range 2512.13231–2512.18230 with > 5,000 `.bib` entries take 49.1 s with this
 code against 49.8 s with the code of section 10 (local laptop, the two run in turn).
 
