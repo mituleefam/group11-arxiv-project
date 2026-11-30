@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import logging
 import re
+from bisect import bisect_right
 
 from reference_parser.ref_text import (_BRACE_TOKEN, read_braced, read_bracketed, read_parened, skip_spaces,
                                       strip_tex_comments)
@@ -381,54 +382,87 @@ def _fields(body: str, strings: dict) -> dict[str, str]:
     return fields
 
 
-def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> list[dict]:
-    """Every entry of one .bib file. @comment and @preamble are skipped,
-    @string abbreviations are expanded; a broken entry is skipped (logged)
-    and reading goes on at the next @.
+def _bib_spans(content: str, origin: str):
+    """Yield (kind, key, field_start, field_end) in the original scanner order.
 
-    keep: the lower-case keys whose fields are needed (None: every entry).
-    An entry outside `keep` is still returned, with its key and type but empty
-    fields, so that counts and duplicate keys stay as before: a shared .bib of
-    100,000 entries cited 50 times no longer has 100,000 entries read field by
-    field only to be dropped as uncited. @string definitions are always read."""
-    strings: dict[str, str] = {}
-    entries = []
-    content = _strip_bib_comments(content)
-    inside_until = -1  # end of the furthest entry read so far: an @ before it lies inside that entry
-    heads = list(_ENTRY.finditer(content))
-    ends = _brace_ends(content, {m.end() - 1 for m in heads if m.group(2) == "{"})
-    for m in heads:
+    Preserve the existing recovery heuristic, including nested @comment entries.
+    Coordinates refer to comment-stripped content; no per-entry body copy for
+    ordinary uncited entries. Two head scans avoid retaining regex Match objects.
+    """
+    ends = _brace_ends(content, {m.end() - 1 for m in _ENTRY.finditer(content)
+                                if m.group(2) == "{"})
+    inside_until = -1
+    for m in _ENTRY.finditer(content):
         kind = m.group(1).lower()
         open_at = m.end() - 1
         if m.group(2) == "{":
             end = ends.get(open_at)
-            group = (content[open_at + 1:end - 1], end) if end else None
         else:
             group = read_parened(content, open_at)
-        if group is None:
+            end = group[1] if group else None
+        if end is None:
             log.warning("%s: entry @%s at %d is not closed, skipped", origin or ".bib", kind, m.start())
             continue
-        body = group[0]
-        if m.start() < inside_until and not _starts_line(content, m.start()) and not _looks_like_entry(kind, body):
-            continue  # text of a value, as "Proceedings of the @WMT{'}17" in a title: not an entry
-        inside_until = max(inside_until, group[1])
+        begin, stop = open_at + 1, end - 1
+        if (m.start() < inside_until and not _starts_line(content, m.start())
+                and not _looks_like_entry(kind, content[begin:stop])):
+            continue
+        inside_until = max(inside_until, end)
         if kind in ("comment", "preamble"):
             continue
         if kind == "string":
-            strings.update({k: v for k, v in _fields(body, strings).items()})
+            yield kind, "", begin, stop
             continue
-        comma = body.find(",")
-        key = (body[:comma] if comma >= 0 else body).strip()
+        comma = content.find(",", begin, stop)
+        key = content[begin:comma if comma >= 0 else stop].strip()
         if not key or "=" in key:
             log.warning("%s: @%s without a key, skipped", origin or ".bib", kind)
             continue
-        if keep is not None and key.lower() not in keep:
-            fields = {}
-        else:
-            fields = _fields(body[comma + 1:], strings) if comma >= 0 else {}
-        entries.append({"citation_key": key, "source": "bib", "entry_type": kind, "fields": fields,
-                        "raw": "", "label": None, "origin": origin})
+        yield kind, key, comma + 1 if comma >= 0 else stop, stop
+
+
+def _bib_entry(key, kind, fields, origin):
+    return {"citation_key": key, "source": "bib", "entry_type": kind, "fields": fields,
+            "raw": "", "label": None, "origin": origin}
+
+
+def parse_bib(content: str, origin: str = "", keep: set[str] | None = None) -> list[dict]:
+    """Public compatibility API: return all keys; parse only requested fields.
+
+    @string definitions are processed in their original order, including the
+    legacy recovery behavior inside @comment. Unselected entries have empty fields.
+    """
+    strings, entries = {}, []
+    content = _strip_bib_comments(content)
+    for kind, key, start, end in _bib_spans(content, origin):
+        if kind == "string":
+            strings.update(_fields(content[start:end], strings))
+            continue
+        fields = _fields(content[start:end], strings) if (keep is None or key.lower() in keep) and start < end else {}
+        entries.append(_bib_entry(key, kind, fields, origin))
     return entries
+
+
+class _MacroView:
+    """Read a file-local @string mapping as it existed at an entry offset.
+
+    A history per macro avoids copying the whole mapping at every definition.
+    _value only requires the mapping's get() operation.
+    """
+    __slots__ = ("history", "offset")
+
+    def __init__(self, history, offset):
+        self.history = history
+        self.offset = offset
+
+    def get(self, name, default=None):
+        versions = self.history.get(name)
+        if not versions:
+            return default
+        if versions[-1][0] <= self.offset:
+            return versions[-1][1]
+        i = bisect_right(versions, self.offset, key=lambda pair: pair[0])
+        return versions[i - 1][1] if i else default
 
 
 def _brace_ends(content: str, opens: set[int]) -> dict[int, int]:
@@ -481,35 +515,61 @@ def _strip_bib_comments(content: str) -> str:
 
 
 def _read_bib_files(bib_files: dict[str, str] | None, cited: set[str] | None) -> tuple[dict[str, dict], int, int]:
-    """The .bib entries of one version by lower-case key (the first definition
-    of a key is kept), how many entries the files hold, and how many keys are
-    defined again.
+    """Read each file once; resolve selected entries and their parent closure.
 
-    cited: None reads the fields of every entry. Otherwise only the cited
-    entries are read field by field, plus the entries they reach through
-    crossref, which lend their fields even when they are not cited (and a
-    parent may have its own parent). When a pass meets a crossref to an entry
-    whose fields were not read, the files are read again with it: crossref
-    is rare, so almost every version is read once."""
-    keep = None if cited is None else set(cited)
-    while True:
-        entries: dict[str, dict] = {}
-        total = duplicates = 0
+    First key wins across files, case-insensitively. Counts include all recognized
+    entries, but unselected entries no longer need a full entry dict. The returned
+    dict preserves file order for crossref recovery (including cyclic inputs).
+    """
+    total = duplicates = 0
+    if cited is None:
+        entries = {}
         for path, content in (bib_files or {}).items():
-            for e in parse_bib(content or "", path, keep):
+            for e in parse_bib(content or "", path):
                 total += 1
                 k = e["citation_key"].lower()
                 if k in entries:
                     duplicates += 1
-                    continue
-                entries[k] = e
-        if keep is None:
-            return entries, total, duplicates
-        parents = {e["fields"].get("crossref", "").strip().lower() for e in entries.values()}
-        missing = {p for p in parents if p in entries} - keep
-        if not missing:
-            return entries, total, duplicates
-        keep |= missing
+                else:
+                    entries[k] = e
+        return entries, total, duplicates
+
+    index = {}
+    files = []
+    for path, content in (bib_files or {}).items():
+        content = _strip_bib_comments(content or "")
+        strings, history = {}, {}
+        file_id = len(files)
+        files.append((path, content, history))
+        for kind, key, start, end in _bib_spans(content, path):
+            if kind == "string":
+                updates = _fields(content[start:end], strings)
+                for name, value in updates.items():
+                    history.setdefault(name, []).append((start, value))
+                strings.update(updates)
+                continue
+            total += 1
+            k = key.lower()
+            if k in index:
+                duplicates += 1
+                continue
+            # Store only a compact locator, not an entry dictionary or fields.
+            index[k] = (file_id, key, kind, start, end)
+
+    selected = {}
+    pending = list(cited)
+    while pending:
+        k = pending.pop()
+        if k in selected or k not in index:
+            continue
+        file_id, key, kind, start, end = index[k]
+        path, content, history = files[file_id]
+        fields = _fields(content[start:end], _MacroView(history, start)) if start < end else {}
+        selected[k] = _bib_entry(key, kind, fields, path)
+        parent = fields.get("crossref", "").strip().lower()
+        if parent and parent not in selected:
+            pending.append(parent)
+    return {k: selected[k] for k in index if k in selected}, total, duplicates
 
 
 def _crossref(entries: dict[str, dict]) -> None:
@@ -569,12 +629,11 @@ def parse(text: str, bib_files: dict[str, str]) -> list[dict]:
     duplicates += bib_duplicates
     _crossref(bib_entries)
 
-    uncited = 0
+    # The selective reader returns only cited entries and crossref parents.
+    # Derive dropped unique keys from the full index counts, as before.
+    uncited = 0 if keep_all else bib_total - bib_duplicates - sum(k in cited for k in bib_entries)
     for k, e in bib_entries.items():
         if not keep_all and k not in cited:
-            uncited += 1
-            continue
-        if e["fields"].get("crossref") and k not in cited and not keep_all:
             continue
         if k in by_key:  # \bibitem and .bib entry of the same key: one entry
             item = by_key[k]
