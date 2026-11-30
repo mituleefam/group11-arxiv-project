@@ -40,6 +40,8 @@ from __future__ import annotations
 import logging
 import re
 from bisect import bisect_right
+from array import array
+from reference_parser.ref_text import _PAREN_TOKEN
 
 from reference_parser.ref_text import (_BRACE_TOKEN, read_braced, read_bracketed, read_parened, skip_spaces,
                                       strip_tex_comments)
@@ -382,6 +384,93 @@ def _fields(body: str, strings: dict) -> dict[str, str]:
     return fields
 
 
+def _paren_ends(content: str, opens: set[int], *, token_limit: int = 1_000_000) -> dict[int, int]:
+    """Match independent (...) groups with the same semantics as read_parened.
+
+    Reverse DP: unquoted/quoted state, skip a balanced brace group in either
+    state; an unquoted '(' consumes its own group before continuing. Unmatched
+    braces block a group, unmatched '}' outside braces is ignored. Only starts
+    recognized by the token scan use the index; escaped starts use the legacy
+    reader, which begins tokenizing at that start independently.
+
+    Avoid indexing common small cases. Bound the number of stored tokens and
+    fall back to the original reader if the bound is reached.
+    """
+    if not opens:
+        return {}
+
+    def legacy(starts):
+        ends = {}
+        for start in starts:
+            group = read_parened(content, start)
+            if group is not None:
+                ends[start] = group[1]
+        return ends
+
+    if len(opens) < 8 or len(content) >= 2**32:
+        return legacy(opens)
+
+    # Fast path for ordinary, short valid groups: switch to the index only
+    # after cumulative legacy scan work approaches a full-file pass.
+    prefix = {}
+    work = 0
+    pending = sorted(opens)
+    for i, start in enumerate(pending):
+        group = read_parened(content, start)
+        if group is not None:
+            prefix[start] = group[1]
+        work += (group[1] if group is not None else len(content)) - start
+        if work >= len(content) and i + 1 < len(pending):
+            opens = set(pending[i + 1:])
+            break
+    else:
+        return prefix
+
+    positions = array('I')
+    tokens = bytearray()
+    for m in _PAREN_TOKEN.finditer(content, min(opens)):
+        c = m.group()
+        if len(c) != 1 or c == '\\':
+            continue
+        if len(tokens) >= token_limit:
+            return {**prefix, **legacy(opens)}
+        positions.append(m.start())
+        tokens.append(ord(c))
+
+    n = len(tokens)
+    plain = array('i', [-1]) * (n + 1)
+    quoted = array('i', [-1]) * (n + 1)
+    brace_closes = array('i')
+    ends = {}
+    seen = set()
+    for i in range(n - 1, -1, -1):
+        c = tokens[i]
+        a, b = plain[i + 1], quoted[i + 1]
+        if c == 125:  # }
+            brace_closes.append(i)
+        elif c == 123:  # {
+            if brace_closes:
+                j = brace_closes.pop()
+                a, b = plain[j + 1], quoted[j + 1]
+            else:
+                a = b = -1
+        elif c == 34:  # quote
+            a, b = b, a
+        elif c == 41:  # )
+            a = i
+        elif c == 40:  # (
+            j = a  # close of the group starting here, from an unquoted state
+            start = positions[i]
+            if start in opens:
+                seen.add(start)
+                if j >= 0:
+                    ends[start] = positions[j] + 1
+            a = plain[j + 1] if j >= 0 else -1
+        plain[i], quoted[i] = a, b
+    ends.update(legacy(opens - seen))
+    return {**prefix, **ends}
+
+
 def _bib_spans(content: str, origin: str):
     """Yield (kind, key, field_start, field_end) in the original scanner order.
 
@@ -389,8 +478,11 @@ def _bib_spans(content: str, origin: str):
     Coordinates refer to comment-stripped content; no per-entry body copy for
     ordinary uncited entries. Two head scans avoid retaining regex Match objects.
     """
-    ends = _brace_ends(content, {m.end() - 1 for m in _ENTRY.finditer(content)
-                                if m.group(2) == "{"})
+    brace_opens, paren_opens = set(), set()
+    for head in _ENTRY.finditer(content):
+        (brace_opens if head.group(2) == "{" else paren_opens).add(head.end() - 1)
+    ends = _brace_ends(content, brace_opens)
+    paren_ends = _paren_ends(content, paren_opens)
     inside_until = -1
     for m in _ENTRY.finditer(content):
         kind = m.group(1).lower()
@@ -398,8 +490,7 @@ def _bib_spans(content: str, origin: str):
         if m.group(2) == "{":
             end = ends.get(open_at)
         else:
-            group = read_parened(content, open_at)
-            end = group[1] if group else None
+            end = paren_ends.get(open_at)
         if end is None:
             log.warning("%s: entry @%s at %d is not closed, skipped", origin or ".bib", kind, m.start())
             continue
