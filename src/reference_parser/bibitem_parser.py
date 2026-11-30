@@ -664,15 +664,17 @@ def _read_bib_files(bib_files: dict[str, str] | None, cited: set[str] | None) ->
 
 
 def _crossref(entries: dict[str, dict]) -> None:
-    """A field missing from an entry is taken from the entry its crossref names.
+    """Resolve acyclic inheritance; suppress all intra-cycle inheritance.
 
-    A parent is completed from its own parent first, so a child gets the
-    fields of the whole chain whatever the order of the entries in the file
-    (before, a grandparent's fields reached the child only when the parent
-    came first). A chain that comes back to an entry of its own (a crossref
-    to itself, or A -> B -> A) stops there instead of looping."""
+    Each entry has at most one parent. Find cycles on the original parent
+    graph, cut all edges belonging to a cycle, then resolve the remaining
+    DAG parent-first. External children may still inherit the explicit fields
+    of a cyclic parent. Entry order, own fields and original crossref values
+    are preserved. Warn once per cycle, starting at its smallest key.
+    """
     lower = {k.lower(): e for k, e in entries.items()}
-    parent_key = {k: e["fields"].get("crossref", "").strip().lower() for k, e in lower.items()}
+    parent_key = {k: e["fields"].get("crossref", "").strip().lower()
+                  for k, e in lower.items()}
     done: set[str] = set()
     for start in lower:
         chain, position, k = [], {}, start
@@ -681,17 +683,20 @@ def _crossref(entries: dict[str, dict]) -> None:
             chain.append(k)
             k = parent_key[k]
         if k in position:
-            log.warning("crossref loop: %s", " -> ".join(chain[position[k]:] + [k]))
-        for i in range(len(chain) - 1, -1, -1):  # the oldest ancestor first
-            key = chain[i]
+            cycle = chain[position[k]:]
+            first = min(range(len(cycle)), key=cycle.__getitem__)
+            canonical = cycle[first:] + cycle[:first]
+            log.warning("crossref loop: %s", " -> ".join(canonical + canonical[:1]))
+            for key in cycle:
+                parent_key[key] = ""  # suppress all edges internal to this cycle
+        for key in reversed(chain):
             parent = parent_key[key]
-            # no parent, or a parent further down this same chain (a loop): nothing to lend
-            if parent in lower and parent != key and not (parent in position and position[parent] <= i):
-                e = lower[key]
+            if parent and parent in lower:
+                fields = lower[key]["fields"]
                 for name, value in lower[parent]["fields"].items():
-                    if name == "title" and "booktitle" not in e["fields"]:
-                        e["fields"]["booktitle"] = value
-                    e["fields"].setdefault(name, value)
+                    if name == "title" and "booktitle" not in fields:
+                        fields["booktitle"] = value
+                    fields.setdefault(name, value)
             done.add(key)
 
 

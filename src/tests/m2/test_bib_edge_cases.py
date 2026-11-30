@@ -138,8 +138,8 @@ class CrossrefTest(unittest.TestCase):
         bib = ("@article{a, title = {A}, crossref = {b}}\n"
                "@article{b, journal = {J}, crossref = {a}}\n")
         fields = by_key(parse(DOC % "\\cite{a,b}", {"refs.bib": bib}))
-        self.assertEqual(fields["a"], {"title": "A", "crossref": "b", "journal": "J"})  # a takes from b
-        self.assertEqual(fields["b"], {"journal": "J", "crossref": "a"})  # b would take back from a: the loop stops
+        self.assertEqual(fields["a"], {"title": "A", "crossref": "b"})  # no intra-cycle inheritance
+        self.assertEqual(fields["b"], {"journal": "J", "crossref": "a"})
 
     def test_loop_in_the_other_order(self):
         bib = ("@article{b, journal = {J}, crossref = {a}}\n"
@@ -147,8 +147,8 @@ class CrossrefTest(unittest.TestCase):
         with self.assertLogs("m2.references", "WARNING") as logs:
             fields = by_key(parse(DOC % "\\cite{a,b}", {"refs.bib": bib}))
         self.assertIn("crossref loop", logs.output[0])
-        self.assertEqual(fields["b"], {"journal": "J", "crossref": "a", "title": "A", "booktitle": "A"})  # b takes from a
-        self.assertEqual(fields["a"], {"title": "A", "crossref": "b"})  # a would take back from b: the loop stops
+        self.assertEqual(fields["b"], {"journal": "J", "crossref": "a"})  # no intra-cycle inheritance
+        self.assertEqual(fields["a"], {"title": "A", "crossref": "b"})
 
     def test_itself(self):
         """2605.16251 sapref.bib has one (Pressnitzer2005); it raised RuntimeError before."""

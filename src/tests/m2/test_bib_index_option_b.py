@@ -74,5 +74,5 @@ class BibIndexOptionBTest(unittest.TestCase):
         with self.assertLogs('m2.references', 'WARNING'):
             out = parse('a,b', {'x':bib})
         self.assertEqual([e['citation_key'] for e in out], ['b','a'])
-        self.assertEqual(out[0]['fields']['title'], 'A')
+        self.assertEqual(out[0]['fields'], {'journal': 'J', 'crossref': 'a'})
         self.assertNotIn('journal', out[1]['fields'])
