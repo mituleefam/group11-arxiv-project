@@ -471,6 +471,100 @@ def _paren_ends(content: str, opens: set[int], *, token_limit: int = 1_000_000) 
     return {**prefix, **ends}
 
 
+# Only inspect a bounded, already closed parent when a nested head is seen.
+# Preserve line-start recovery and all ambiguous/multiline field values.
+_INLINE_CHECK_LIMIT = 1_048_576
+_INLINE_WORD = re.compile(r"[A-Za-z0-9_:.+/\-]+")
+
+
+def _strict_inline_values(content: str, kind: str, begin: int, stop: int):
+    """Return sorted (start, end) spans of single-line literal field atoms.
+
+    None means the parent is not confidently well formed. This is a narrow
+    recognition pass, not a replacement for _fields or a recovery grammar.
+    Do not materialize values, expand macros, or inspect a large parent.
+    """
+    if kind in ("comment", "preamble") or stop - begin > _INLINE_CHECK_LIMIT:
+        return None
+
+    def spaces(i):
+        while i < stop and content[i] in " \t\r\n":
+            i += 1
+        return i
+
+    i = begin
+    if kind != "string":
+        comma = content.find(",", begin, stop)
+        if comma < 0:
+            return None
+        key = content[begin:comma].strip()
+        if not key or re.search(r"[\s={}()\"@]", key):
+            return None
+        i = comma + 1
+
+    spans = []
+    i = spaces(i)
+    while i < stop:
+        field = _FIELD_NAME.match(content, i, stop)
+        if field is None:
+            return None
+        i = spaces(field.end())
+        while True:
+            if i >= stop:
+                return None
+            start = i
+            c = content[i]
+            if c in ('{', '"'):
+                depth = 1 if c == '{' else 0
+                i += 1
+                while i < stop:
+                    ch = content[i]
+                    if ch == '\\':
+                        i += 2
+                        continue
+                    if ch == '{':
+                        depth += 1
+                    elif ch == '}':
+                        depth -= 1
+                        if depth < 0:
+                            return None
+                        if c == '{' and depth == 0:
+                            break
+                    elif ch == '"' and c == '"' and depth == 0:
+                        break
+                    i += 1
+                if i >= stop:
+                    return None
+                # Preserve multiline recovery even if the outer entry closes.
+                if (content.find('\n', start, i + 1) < 0 and
+                        content.find('\r', start, i + 1) < 0):
+                    spans.append((start, i + 1))
+                i += 1
+            else:
+                word = _INLINE_WORD.match(content, i, stop)
+                if word is None:
+                    return None
+                i = word.end()
+            i = spaces(i)
+            if i < stop and content[i] == '#':
+                i = spaces(i + 1)
+                continue
+            break
+        if i == stop:
+            return spans
+        if content[i] != ',':
+            return None
+        i = spaces(i + 1)
+    return spans
+
+
+def _inside_inline_value(spans, at: int) -> bool:
+    if not spans:
+        return False
+    j = bisect_right(spans, at, key=lambda span: span[0]) - 1
+    return j >= 0 and spans[j][0] < at < spans[j][1]
+
+
 def _bib_spans(content: str, origin: str):
     """Yield (kind, key, field_start, field_end) in the original scanner order.
 
@@ -484,8 +578,19 @@ def _bib_spans(content: str, origin: str):
     ends = _brace_ends(content, brace_opens)
     paren_ends = _paren_ends(content, paren_opens)
     inside_until = -1
+    owner = None
+    owner_checked = False
+    owner_spans = None
     for m in _ENTRY.finditer(content):
         kind = m.group(1).lower()
+        # Before looking up the nested head's end, reject literal text in a
+        # confidently parsed single-line field of the last accepted parent.
+        if owner is not None and owner[1] <= m.start() < owner[2]:
+            if not owner_checked:
+                owner_spans = _strict_inline_values(content, *owner)
+                owner_checked = True
+            if _inside_inline_value(owner_spans, m.start()):
+                continue
         open_at = m.end() - 1
         if m.group(2) == "{":
             end = ends.get(open_at)
@@ -500,8 +605,12 @@ def _bib_spans(content: str, origin: str):
             continue
         inside_until = max(inside_until, end)
         if kind in ("comment", "preamble"):
+            owner = None
             continue
         if kind == "string":
+            owner = (kind, begin, stop)
+            owner_checked = False
+            owner_spans = None
             yield kind, "", begin, stop
             continue
         comma = content.find(",", begin, stop)
@@ -509,6 +618,9 @@ def _bib_spans(content: str, origin: str):
         if not key or "=" in key:
             log.warning("%s: @%s without a key, skipped", origin or ".bib", kind)
             continue
+        owner = (kind, begin, stop)
+        owner_checked = False
+        owner_spans = None
         yield kind, key, comma + 1 if comma >= 0 else stop, stop
 
 
