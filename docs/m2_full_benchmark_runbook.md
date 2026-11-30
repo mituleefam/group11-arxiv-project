@@ -1,56 +1,52 @@
-# M2 B+4 Core — Full benchmark runbook & review gate
+# Bàn giao benchmark M2 B+4 Core — READY v2
 
-## 1. Phạm vi và phiên bản
+## Phiên bản được chạy
+- Repository: `mituleefam/group11-arxiv-project`, branch tích hợp `m2/bib-opt-plus-core`.
+- Commit cố định: `607d56c9817fca67eb742a63174888e0aef5a974`.
+- Evidence STEP 29R xác nhận 227/227 test trước merge, 249/249 test sau merge, remote SHA trùng commit và working tree sạch.
+- Notebook v2 sửa quy trình lưu benchmark, không thay đổi parser hoặc commit được đo. Notebook chính thức để review: `src/notebooks/m2_full_core_benchmark_ready_v2.ipynb`. Template v1 được thay thế; không sử dụng bản v1. Commit chứa notebook/tài liệu có thể mới hơn commit code được pin ở trên.
 
-Mục tiêu: xử lý lại 25.000 publication từ corpus M1 đã hoàn tất, lưu riêng output mới và evidence; đối chiếu bốn JSON mỗi publication với M2 chính thức cũ. Không crawl lại, không thay đổi data labeling, HF dataset hoặc M3. Không cần API key/proxy. Đây là benchmark phiên bản candidate sau tích hợp, không phải controlled timing comparison 25.000 bài với baseline.
+## Người chạy (một runner duy nhất)
+1. Chỉ chạy sau khi team review và đồng ý trên PR. Mở [notebook READY v2](../src/notebooks/m2_full_core_benchmark_ready_v2.ipynb) từ branch review bằng Colab. Chọn runtime CPU (Hardware accelerator: None).
+2. Điền `RUNNER`, đặt `CPU_ONLY_CONFIRMED=True`. Giữ `WORKERS=2`, `MODE="RUN"`, `RUN_LABEL="full_v2"`, commit và thứ tự 5 range. Chỉ sửa `DRIVE_ROOT` nếu đường dẫn mount thực tế khác.
+3. Xác nhận quyền đọc M1, M2 cũ và quyền ghi thư mục nhóm. Bấm Run all. Không cần proxy, API key hay crawl lại. Chỉ dùng một runtime cho cùng commit/label.
+4. Theo dõi các bước preflight (249 test), restore, parse/export từng range, validate, reference_stats, statistics, compare, archive, checkpoint.
+5. Sau khi đủ năm range, notebook đọc archive mới, gộp 3 bảng bằng `pipeline_m2.py --export-only` dưới `benchmark.py`, kiểm tra số hàng, tạo group report, dữ liệu Book và checkpoint merge.
+6. Chờ `FINAL RESULT` và kiểm tra đường dẫn evidence trên Drive. Nếu có lỗi, giữ log và gửi ZIP review; không tự sửa/xóa checkpoint. Nếu bị ngắt runtime, mở lại notebook với cùng label và Run all. Các range có checkpoint hợp lệ sẽ được skip; range hoặc bước merge dở sẽ làm lại. Có thể dùng `MODE="REVIEW"` chỉ để đọc kết quả đã có.
 
-- Baseline đã review: `m2/bib-dung` @ `3a68993f6ca3c011d9c98d632ef2fa8d0f9e2789`.
-- Main đã review: `6e387ff1fa707ce8c450b810b0528defbcffff25` (handtyped refs).
-- Candidate: `m2/bib-opt-plus-core`, commit tích hợp do script finalization xác nhận. Không lấy HEAD động của branch làm đầu vào. Source hashes được kiểm tra khi chạy notebook.
-- Xem `docs/m2_bib_core_validation.md` để biết thiết kế, kết quả trước tích hợp, giới hạn. Cache thử nghiệm không có trong core.
+## Đầu ra tương thích benchmark cũ
+Tại `group11-arxiv-project-data/benchmark_ms2_bplus_core/<commit>/full_v2/`:
+- `Quan_m2.tar.gz`, `Thu_m2.tar.gz`, `Bao_m2.tar.gz`, `Phat_m2.tar.gz`, `Tram_m2.tar.gz`.
+- Mỗi archive có `corpus/*/parsed/`, `logs/`, `tables/`, `m2_done.json`. Bốn JSON được hash đối chiếu; `gathering.json` cũng được lưu để thống kê và xuất Book.
+- `_merged/tables/`: 3 bảng Parquet `elements`, `hierarchy`, `bibtex`, cùng `tables.json`.
+- `_merged/export_logs/`: performance summary và samples của phép đo export-only.
+- `_merged/group_report/`: `group_benchmark_m2.csv`, `group_benchmark_m2.json`.
+- `_merged/{Quan,Thu,Bao,Phat,Tram}_m2_done.json`.
 
-## 2. Bàn giao và quyền truy cập
+Tại `group11-arxiv-project-data/benchmark_ms2_bplus_core_review/<commit>/full_v2/`:
+- `sessions/`, các thư mục range với `completed.json`, SHA-256, log và changed_outputs.zip nếu có khác biệt.
+- `merge_attempts/<attempt>/book_data_m2/`: dữ liệu từ `export_report_data_m2.py` cho Jupyter Book, chưa cập nhật book chính thức.
+- `merged_completed.json`: checkpoint của kết quả gộp, gắn với 5 archive SHA-256.
+- `reviews/<session>/full_summary.json` và evidence ZIP.
 
-Người tích hợp chạy finalization trên Windows, gửi evidence để review. Chỉ sau khi có `INTEGRATED_PUSHED_REVIEW_REQUIRED` và remote SHA khớp mới chia sẻ `m2_full_core_benchmark_ready.ipynb` cho team. Notebook template trong `src/notebooks/m2_full_core_team_template.ipynb` chứa placeholder `__PINNED_COMMIT__`; không chạy trực tiếp template. Người chạy không cần máy Windows hoặc workspace của người phát triển. Cần truy cập repo GitHub và Google Drive chung. Repo theo đề là public; nếu clone không được, báo người quản lý repo, không dán token vào notebook/log.
+## Tiêu chí review
+- Đủ 25.000 ID duy nhất, 100.000 JSON đối chiếu, 0 publication lỗi, validation không có FAIL.
+- `group_report` đầy đủ và group completeness là `complete`; số hàng từng bảng gộp bằng tổng 5 range và bằng số hàng metadata Parquet.
+- So sánh output cũ/mới; audit mọi khác biệt trước khi chấp thuận sử dụng cho M3.
+- Kiểm tra archive/checkpoint SHA-256; review môi trường CPU, worker, wall time, RSS từng range và phép đo export.
+- Không dùng tổng thời gian các range độc lập để khẳng định speedup toàn corpus; không tính restore, validation, reference statistics, copy archive vào thời gian benchmark parse/export.
+- Không ghi đè `benchmark_ms2_main`, không thay nguồn M3, không cập nhật Hugging Face hoặc Jupyter Book chính thức nếu chưa được team duyệt.
 
-Đề nghị runner hoặc người quản lý Drive lưu READY notebook, bản runbook và link PR ở `group11-arxiv-project-data/benchmark_ms2_bplus_core_review/` để cả nhóm dễ tìm. Nếu thư mục mới chưa tồn tại, tạo hai thư mục đúng tên hoặc để runner tạo tự động. Chỉ người có quyền ghi mới chạy được. Chưa có thao tác tạo thư mục trên Drive từ script Windows.
+## Giới hạn và kiểm chứng trước bàn giao
+Notebook đã được kiểm tra cú pháp/nbformat, xác minh template READY gốc theo hash Windows (CRLF), kiểm tra extraction chọn lọc và phát hiện file thay đổi bằng checkpoint hash trên fixture. Chưa chạy end-to-end trên Colab với 25.000 bài. Phải đủ dung lượng local cho parsed của cả 5 range và Parquet gộp, không cần khôi phục toàn bộ source M1 ở bước merge. Checkpoint theo range và merge, chưa hỗ trợ resume từng publication. Các quyền ghi Drive và dung lượng thực tế cần được kiểm tra khi chạy. Việc kiểm tra cú pháp và fixture không thay thế cho validation end-to-end. Không merge PR hoặc chuyển nguồn dữ liệu chỉ vì notebook đã được commit.
 
-## 3. Cấu trúc Drive
+## Quy trình review trước khi chạy và sau khi chạy
+1. Người tích hợp push các thay đổi notebook và docs lên `m2/bib-opt-plus-core`; mở PR vào `main` (không merge).
+2. Team review diff parser/tests, quy tắc cycle/inline recovery, kết quả 249 tests sau merge, notebook, quyền Drive và kế hoạch benchmark. Ghi nhận đồng ý chạy candidate trên PR.
+3. Một runner duy nhất chạy đủ 5 range, gửi đường dẫn output và evidence. Không chạy hai runtime đồng thời cùng commit/label; notebook không có distributed lock.
+4. Team review evidence, audit output khác biệt, kiểm tra downstream; chỉ khi đạt mới quyết định merge PR/chuyển dữ liệu. Không tự động thay nguồn M3.
 
-```text
-group11-arxiv-project-data/
-  benchmark_ms1_main/                       # nguồn chỉ đọc
-    Quan_2605-12338_2605-17337/
-    Thu_2512-13231_2512-18230/
-    Bao_2604-05535_2604-10534/
-    Phat_2601-13156_2601-18155/
-    Tram_2511-21709_2512-03230/
-  benchmark_ms2_main/                       # output chính thức cũ, chỉ đọc
-    Quan_m2.tar.gz ... Tram_m2.tar.gz
-  benchmark_ms2_bplus_core/<commit>/full_v1/
-    <range>/<attempt>/parsed_tables.tar.gz  # corpus/<folder>/parsed, tables/
-  benchmark_ms2_bplus_core_review/
-    m2_full_core_benchmark_ready.ipynb        # team upload bản READY
-    <commit>/full_v1/
-      sessions/<session>/                   # environment, dependencies, tests, hashes
-      <range>/completed.json                # marker chỉ tạo khi output đã copy & hash
-      <range>/<attempt>/                    # stage.json, coverage, logs, hashes, comparison, audit
-      reviews/<session>/                    # full_summary và evidence ZIP
-```
-
-Không overwrite archive cũ. Mỗi attempt và session dùng UTC timestamp. Chỉ một người duy nhất chạy toàn bộ 25.000 bài, một runtime tại một thời điểm; không chia range cho nhiều người (không có distributed lock). Giữ nguyên commit, RUN_LABEL và workers=2 khi resume. Không thay đổi nguồn M1/M2 trong lúc chạy. Archive output chưa được team phê duyệt không được dùng làm input M3.
-
-## 4. Hướng dẫn runner (Colab)
-
-1. Mở READY notebook trên Colab, đăng nhập tài khoản có quyền đọc/ghi Drive. Nếu thư mục nhóm nằm ở Shared with me, thêm shortcut vào MyDrive hoặc cấu hình đường dẫn mount chính xác. Không copy hoặc di chuyển dữ liệu cũ nếu chưa được phép.
-2. Runtime → Change runtime type → Hardware accelerator: None. Chọn CPU; GPU/TPU không giúp parser này. Kiểm tra free disk cho một range giải nén, output và archive tạm.
-3. Cell 1: `MODE="RUN"`, `RUNNER="<mã thành viên>"`, `RANGES=("Quan", "Thu", "Bao", "Phat", "Tram")` cố định, `CPU_ONLY_CONFIRMED=True`. Giữ nguyên `COMMIT`, `WORKERS=2`, `RUN_LABEL="full_v1"` và `DRIVE_ROOT` nếu đúng. Không chỉnh RANGES. Notebook tự chạy tuần tự cả năm range, không cần thao tác giữa các range.
-4. Cell 2 mount Drive, kiểm tra snapshot, tên M1 và M2 cũ. Nếu thiếu snapshot, dừng để xác minh. Chỉ bật `ALLOW_DIRECTORY_COPY=True` nếu team đã xác nhận corpus và manifest hoàn chỉnh; phương án này chậm và không thay đổi nguồn.
-5. Cell 3 nạp hàm. Cell 4 clone và checkout đúng commit, cài requirements, xác minh sáu hash, ghi môi trường và chạy test. Dự kiến 249 tests = 227 core + 22 handtyped refs; một test timing có thể retry đúng một lần nếu là lỗi duy nhất. Không bỏ qua lỗi correctness hoặc skip test.
-6. Cell 5 định nghĩa range runner. Cell 6 chạy toàn bộ năm range tuần tự. Mỗi range kiểm tra 5.000 ID và đầu/cuối range, 20.000 hash cũ; tạo bản sao trên local Colab; chạy `src/benchmark_m2.py --force --workers 2`, export tables, đối chiếu output, lưu audit archive nếu khác. Sau khi copy và xác minh SHA-256 archive mới, kiểm tra log/hash và ghi `completed.json`. In tiến độ cộng dồn, ghi `run_progress.json` và `stage.json` theo attempt. Nếu có lỗi thông thường thì dừng vòng lặp và vẫn chạy cell 7–8 để lưu evidence khi dùng Run all. Không xóa Drive input.
-7. Cell 7 tổng hợp các range đã hoàn thành. `INCOMPLETE_REVIEW_REQUIRED` là bình thường khi chưa đủ năm. Cell 8 đóng gói evidence (chỉ log, hash, manifest, summary); archive lớn giữ trên Drive. Có thể bật `DOWNLOAD_EVIDENCE=True` để tải ZIP. Gửi đường dẫn review cho team.
-8. Nếu runtime mất kết nối: mở READY notebook, giữ commit, label, cấu hình và chạy từ đầu. Checkpoint đã hoàn thành được xác minh và bỏ qua; range đang dở chạy lại với attempt mới. Không resume từng publication. Nếu checkpoint báo invalid, dừng và báo reviewer; không xóa marker hoặc ghi đè dữ liệu. Nếu chỉ có lỗi benchmark, log stdout đã được ghi vào Drive; log chi tiết local có thể mất khi runtime bị hủy đột ngột.
-
+## Range và cách resume chi tiết
 | Range | ID đầu–cuối | Số publication |
 |---|---|---:|
 | Quan | 2605.12338–2605.17337 | 5.000 |
@@ -61,18 +57,16 @@ Không overwrite archive cũ. Mỗi attempt và session dùng UTC timestamp. Ch�
 
 Các ID được lấy từ manifest M1 và so khớp chính xác với tập đường dẫn official. Không tự tạo ID giả cho range qua tháng.
 
-## 5. Reviewer tổng hợp và tiêu chí nghiệm thu
+Nếu lỗi preflight, dừng trước parse; gửi log trong `sessions/`. Nếu lỗi range, giữ nguyên `completed.json` của các range đã hoàn thành, gửi `stage.json` và `error.txt` của attempt lỗi. Khi runtime bị hủy, Run all với commit/label cũ; chỉ range chưa có checkpoint hợp lệ mới chạy lại. Nếu marker có nhưng sai hash, dừng để reviewer điều tra; không xóa marker. Khi merge lỗi, giữ 5 checkpoint và chạy lại cùng label. Nếu thiếu ổ local ở bước merge, dùng runtime có đủ ổ và resume; không cần khôi phục M1. `MODE="REVIEW"` không parse hoặc export lại. Không sửa file benchmark cũ hoặc đổi `RUN_LABEL` để né lỗi.
 
-Mở cùng READY notebook, cell 1 đặt `MODE="REVIEW"`, `RUNNER="<reviewer>"`, giữ nguyên `RANGES` cố định, giữ nguyên commit/label. Chạy cell 1–3 rồi 7–8 (hoặc toàn bộ; 4–6 không chạy benchmark). Reviewer xác minh checkpoint, archive SHA-256, 25.000 ID unique, 100.000 hash (bốn JSON/paper), các log đầy đủ. Cell 7 tạo `reviews/<session>/full_summary.json`. Không có marker giả cho range thất bại.
-
-| Trạng thái | Xử lý |
+| Trạng thái cuối | Hành động |
 |---|---|
-| FULL_PASS_REVIEW_REQUIRED | Đủ 25.000 ID và hash khớp; vẫn review schema, logs và downstream |
-| DIFFERENCES_REVIEW_REQUIRED | Đủ range, có hash khác; audit before/after |
-| INCOMPLETE_REVIEW_REQUIRED | Thiếu range; chạy range còn thiếu |
-| INVALID_REVIEW_REQUIRED | Marker/file/hash/coverage không hợp lệ; dừng và điều tra |
+| FULL_PASS_REVIEW_REQUIRED | Đủ coverage, hash khớp, merge hoàn tất; tiếp tục review schema/downstream. |
+| DIFFERENCES_REVIEW_REQUIRED | Đủ coverage và merge; audit từng khác biệt trước khi sử dụng. |
+| INCOMPLETE_REVIEW_REQUIRED | Kiểm tra log, resume phần chưa hoàn thành. |
+| INVALID_REVIEW_REQUIRED | Dừng; điều tra marker/hash/coverage. |
 
-Audit khác biệt: mỗi `changed_outputs.zip` chứa `official/` và `candidate/` cùng đường dẫn. Kiểm tra arXiv ID, version/citation key, trường đổi, nguồn TeX/BibTeX gốc, lý do (cycle, inline literal, handtyped refs hoặc regression). Không tự động chấp nhận mọi thay đổi. Kiểm tra các bảng Parquet, schema, uniqueness, khóa liên kết elements/hierarchy/bibtex; verify dữ liệu M3 (candidates, labels, features, predictions, HF export) trước khi chuyển nguồn. So khớp bốn JSON không thay thế kiểm tra schema hay M3. Nếu regression: giữ M2 cũ, mở issue, sửa riêng và chạy lại bằng commit/label mới.
+Audit khác biệt: đọc `changed_outputs.zip` chứa `official/` và `candidate/`, đối chiếu ID/version/key, trường đổi, nguồn TeX/BibTeX, quy tắc cycle/inline hoặc handtyped refs. Kiểm tra schema, uniqueness và khóa liên kết elements/hierarchy/bibtex; verify candidates, labels, features, predictions và HF export của M3 trước chuyển nguồn. Không tự động công nhận khác biệt là hợp lệ.
 
 ## 6. Cách đọc số liệu và báo cáo
 
@@ -80,12 +74,9 @@ Wall time của `benchmark_m2.py` bao gồm pipeline và export, không bao gồ
 
 Jupyter Book: tạo bảng/biểu đồ từ evidence CSV/JSON theo yêu cầu compile tự động, ghi commit, range, workers, environment và giới hạn. Không ghi số liệu chưa có. Sau audit, team mới quyết định merge PR và cập nhật dữ liệu downstream.
 
-## 7. Checklist review PR (trước merge chính thức)
-
-- [ ] Commit candidate và main ancestor đúng; diff chỉ gồm parser, tests, docs, notebook đã review.
-- [ ] 249 unit tests sau tích hợp trên Windows và Colab; log retry timing (nếu có) được giữ lại.
-- [ ] Full summary đủ 5 range, 25.000 ID unique, 100.000 hashes; không có invalid range.
-- [ ] Các archive mới và evidence ở hai thư mục tách biệt; baseline không bị ghi đè.
-- [ ] Audit khác biệt hoặc ghi rõ không có; validate schema/khóa liên kết và M3 impact.
-- [ ] Review số liệu hiệu năng và giới hạn; cập nhật Jupyter Book.
-- [ ] Team phê duyệt merge và chuyển nguồn dữ liệu (nếu cần). Không tự động merge hoặc xóa baseline.
+## Checklist PR
+- [ ] Review code, test, notebook READY v2 và runbook; thống nhất một runner trước benchmark.
+- [ ] Sau khi chạy: 249 unit tests trên Linux, đủ 25.000 ID và 100.000 hash; không có range invalid, không validation FAIL.
+- [ ] Kiểm tra 5 archive, `_merged` và book data; review group completeness, schema và số dòng Parquet.
+- [ ] Audit mọi khác biệt, đánh giá M3, review số liệu hiệu năng và cập nhật Book.
+- [ ] Team duyệt merge và chuyển nguồn (nếu cần); giữ nguyên baseline.

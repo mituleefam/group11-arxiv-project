@@ -17,3 +17,11 @@ Publication-scoped cache experiments (eager and planned) remain on the separate 
 Evidence names: `m2_bplus_step24_evidence_20261130_101910_051435.zip`, `m2_bplus_step25_26_evidence_20261130_102436_086776.zip`, `m2_bplus_core_step27_evidence.zip`.
 
 RSS is sampled process-tree RSS (shared pages can be counted more than once; transient peaks can be missed). Two runs per configuration and a nonrepresentative targeted sample do not establish statistical significance. No general speedup or RAM reduction across 25,000 papers has been measured yet. Full benchmark must use the integrated commit and audit any output differences; a matching hash for the four selected JSON outputs is not proof of all possible downstream behavior. M3 compatibility and report updates remain pending.
+
+## Integrated candidate and benchmark handoff
+
+- Integrated source commit: `607d56c9817fca67eb742a63174888e0aef5a974` (`m2/bib-opt-plus-core`), remote verified in STEP 29R evidence `m2_core_step29_evidence_20261130_040446_101582.zip`.
+- Integration tests: 227/227 before merge, 249/249 after merge (including 22 handtyped-reference tests); all six core source hashes preserved.
+- The READY v2 notebook pins the integrated source commit above, not the latest branch HEAD. The handoff commit changes notebook/docs only.
+- Review [the READY v2 notebook](../src/notebooks/m2_full_core_benchmark_ready_v2.ipynb) and [the runbook](m2_full_benchmark_runbook.md) on the PR before authorizing a single runner to benchmark all five ranges.
+- READY v2 includes per-range validation, reference statistics and statistics, measured merged export, group report, Jupyter Book data export and separate range/merge checkpoints. Full-corpus execution, output audit, downstream M3 verification and formal acceptance remain pending.
