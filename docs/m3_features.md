@@ -88,6 +88,19 @@ Computed on the 62,866 samples of the training set, without looking at test.
 
 Permutation importance (link masked, hard cases) ranks first: `year_gap`, `author_rank`, `venue_sim`, `author_jacc`, `first_author_match`, `title_gap_best`. The individual title features have importance ≈ 0, because they compensate for one another.
 
+**Larger groups removed together** (`ablation.py --combos` → `ablation_combos_cv.csv`). Run on the final 17-feature set, so the base differs from the table above (26 features). Same folds; the features left are in brackets.
+
+| Groups removed | Features left | MRR@5 all | no link | hard, no link | drop (hard) |
+|---|---|---|---|---|---|
+| none | 17 | 0.9999 | 0.9992 | 0.9849 | |
+| title + link (author, year, venue, context left) | 10 | 0.9992 | 0.9992 | 0.9840 | −0.001 |
+| title + context + link (author, year, venue left) | 8 | 0.9818 | 0.9818 | 0.9564 | **−0.029** |
+| year + author + venue (link, title, context left) | 9 | 0.9996 | 0.9985 | 0.9699 | **−0.015** |
+
+- Author, year and venue alone already reach 0.98 on all entries and 0.956 on the hard ones: the candidates are only the references of the same publication, so few of them share the authors and the year. The task is easy on this data.
+- Removing year + author + venue changes almost nothing on all entries (−0.0003), but costs 0.015 on the hard cases, where the title does not settle the answer. They are kept.
+- Removing title + link costs almost nothing, because `title_gap_best` (context) still carries the title information. `author_rank` is in the context group too, so the year + author + venue row still has some author information.
+
 3. **The "compact" set (17 features)**, used by the final model:
    - **link:** `id_match`, `doi_match`, `entry_has_id`, `entry_has_doi`
    - **title:** `title_jacc3`, `title_tfidf`, `entry_title_missing`

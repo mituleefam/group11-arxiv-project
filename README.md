@@ -2,6 +2,8 @@
 
 Milestone 1 is the crawler described from here to section 7. Milestone 2, which
 parses the crawled corpus into tables, is in [section 8](#8-milestone-2-parsing-and-standardization).
+Milestone 3, which matches the BibTeX entries with the crawled references, is in
+[section 10](#10-milestone-3-reference-matching).
 
 ## Milestone 1: the crawler
 
@@ -24,6 +26,7 @@ src/
 ├── snapshot.py      incremental .tar.gz backups of a data folder, and their restore
 ├── assigned_ids.py  every ID of an assigned range, for validate.py --assigned-ids
 ├── common.py        data layout, status codes, manifest, CSV logs
+├── m3/              Milestone 3: reference matching (see section 10)
 ├── notebooks/       Colab notebooks: the M1 crawl (trial and group run) and the M2 run
 ├── tests/           offline tests, one folder per milestone: m1/, m2/, m3/
 └── requirements.txt
@@ -749,3 +752,123 @@ Activate the environment before building. Otherwise `jupyter` is not on the PATH
    (section 7.9), then push to its `main` branch. The workflow rebuilds the book and republishes it.
 2. Copy the changed files into `book/` here, leaving out `.git/`, `.github/`, `.venv_book/` and `_build/`,
    so that both copies stay the same.
+
+## 10. Milestone 3: reference matching
+
+`src/m3/` matches each BibTeX entry of Milestone 2 with the reference (arXiv ID) of the same publication crawled in
+Milestone 1. For every entry the model ranks the references of its publication and keeps the 5 best; the metric is
+MRR@5. The details are in `docs/`:
+
+| Document | Content |
+| --- | --- |
+| [`m3_data_candidates.md`](docs/m3_data_candidates.md) | loading and cleaning the data, the m×n candidate pairs, the split |
+| [`m3_labeling.md`](docs/m3_labeling.md) | label format, manual labelling, the automatic rules R1–R4 and their quality |
+| [`m3_features.md`](docs/m3_features.md) | the 31 features with their justification, the analysis, the selection 31 → 26 → 17 |
+| [`m3_model.md`](docs/m3_model.md) | models compared, choice by cross-validation, results, error analysis, limitations |
+| [`m3_hf_export.md`](docs/m3_hf_export.md) | the Hugging Face dataset: export, checks, publishing |
+| [`m3_context.md`](docs/m3_context.md) | experiment: matching from the citation context only, with the Milestone 2 hierarchy |
+
+```
+src/m3/
+├── m3_data.py, text_clean.py, candidates.py   cleaned entries and references, candidate pairs
+├── select_manual.py, label_sheet.py           publications to label by hand, the labelling sheet
+├── auto_label.py, merge_labels.py             automatic rules, one checked labels.csv for the group
+├── split.py, snapshot_diff.py                 train / valid / test by publication, comparing two data versions
+├── features.py, feature_report.py             the features of every pair, the report of each feature
+├── modeling/                                  train, ablation, evaluate, predict, errors
+├── context/                                   the citation-context experiment
+├── notebooks/m3_features_model.ipynb          feature and model analysis with figures
+├── export_hf.py, validate_m3.py               the six published tables and their checks
+└── pipeline_m3.py                             runs the steps in order
+```
+
+### 10.1. Environment
+
+The environment of [section 1](#1-setting-up-the-environment) is enough. `openpyxl` is optional (the labelling sheet
+as `.xlsx` instead of CSV), and the notebooks need Jupyter. No outside API is called and no pretrained model is used.
+
+### 10.2. Run order
+
+From the repository root. `M2_TABLES` is the `tables/` folder of `pipeline_m2.py`, `M1_DATA_DIR` one or more
+Milestone 1 data folders, `WORK` the folder where every Milestone 3 file is written.
+
+```bash
+# 1. Clean the data, build the candidate pairs
+python src/m3/m3_data.py --tables M2_TABLES --data-dir M1_DATA_DIR [M1_DATA_DIR ...] --out WORK
+python src/m3/candidates.py --work WORK
+
+# 2. Labels: choose the manual publications, fill in the sheet of each member, then read it back
+python src/m3/select_manual.py --work WORK --data-dir M1_DATA_DIR [M1_DATA_DIR ...]
+python src/m3/label_sheet.py export --work WORK --picks WORK/manual_pick.csv --labeler NAME --range RANGE
+python src/m3/label_sheet.py import --work WORK --sheet WORK/label_sheet_NAME.xlsx --labeler NAME
+python src/m3/auto_label.py --work WORK
+python src/m3/merge_labels.py --work WORK --suspects WORK/suspect_auto_labels.csv
+
+# 3. Split: each member's range gives 1 manual + 1 automatic publication to test, and 1 + 1 to valid
+python src/m3/split.py --labels WORK/labels.csv --seed 11 --per-range \
+    --stats WORK/split_rankable.csv --out WORK/splits.json
+
+# 4. Features, model (cross-validation on train), predictions, MRR@5 on valid
+python src/m3/features.py --work WORK
+python src/m3/feature_report.py --work WORK --part train
+python src/m3/modeling/train.py --work WORK
+python src/m3/modeling/predict.py --work WORK
+python src/m3/modeling/evaluate.py --work WORK
+
+# 5. Analysis, and the test set (only once the features and the model are fixed)
+python src/m3/modeling/ablation.py --work WORK
+python src/m3/modeling/ablation.py --work WORK --combos
+python src/m3/modeling/errors.py --work WORK
+python src/m3/modeling/evaluate.py --work WORK --part test
+
+# 6. The Hugging Face tables (see docs/m3_hf_export.md), and the offline tests
+python src/m3/export_hf.py --out HF_DIR --m1-data-dir M1_DATA_DIR [M1_DATA_DIR ...] \
+    --m2-tables M2_TABLES --predictions WORK/predictions.parquet
+python src/m3/validate_m3.py --dir HF_DIR
+python src/tests/m3/test_features.py        # one script per step in src/tests/m3/
+```
+
+`pipeline_m3.py` runs steps 1, 3 and 4 in one command, but its split step does not use `--per-range`. To keep the
+official split, run step 3 as above and start the pipeline after it with `--from features`.
+
+### 10.3. Labels
+
+A **label is a matched (entry, reference) pair**. `labels.csv` has one row per decided entry: `arxiv_id`,
+`citation_key`, `label_ref_arxiv_id` (empty when the entry has no reference), `is_match`, `source` (`manual` / `auto`),
+`labeler`, `note`, `range`. Only the `is_match = true` rows are used for training and for MRR@5; the others stay for
+the `predictions` table.
+
+| | Publications | Labels |
+| --- | --- | --- |
+| manual (5 per member) | 25 | 1,011 |
+| automatic (500 per member, rules R1 same arXiv ID, R2 same DOI, R3 same title, R4 close title) | 2,500 | 62,601 |
+
+Measured on the manual labels of the 4 ranges never used to tune them, the rules have precision 0.999 and recall 0.987.
+The labellers saw the hints of the exact rules, so this may be slightly optimistic.
+
+### 10.4. Features
+
+31 features per (entry, candidate) pair; 26 remain after dropping redundant ones, and the final model uses 17.
+
+| Group | Final features | Idea |
+| --- | --- | --- |
+| link | `id_match`, `doi_match`, `entry_has_id`, `entry_has_doi` | near-certain evidence, when the entry writes an identifier |
+| title | `title_jacc3`, `title_tfidf`, `entry_title_missing` | the strongest signal; robust to spelling, rare words weigh more |
+| author | `first_author_match`, `author_jacc`, `author_overlap`, `entry_authors_missing`, `entry_authors_group` | separates papers with close titles |
+| year | `year_gap`, `year_missing` | the right paper is usually 0–1 year apart |
+| venue | `venue_sim` | secondary signal |
+| context | `title_gap_best`, `author_rank` | ranking needs a comparison with the other candidates of the entry |
+
+### 10.5. Results
+
+The model is LightGBM `lambdarank` trained with the link features of half of the entries masked (`lgbm_m50`). It is
+chosen by 5-fold cross-validation by publication on train, because every scorer reaches 1.000 on valid.
+
+| MRR@5 | Hard entries, no link (CV on train, 3,119 entries) | Test (346 entries) |
+| --- | --- | --- |
+| rules baseline | 0.8670 | 0.9986 |
+| title baseline | 0.8670 | 0.9908 |
+| **LightGBM (chosen)** | **0.9849** | **1.0000** |
+
+"Hard" means the right pair does not have an identical title; "no link" hides every arXiv ID and DOI. The test score is
+close to 1 for every scorer, since most labels come from the rules; `docs/m3_model.md` explains why.

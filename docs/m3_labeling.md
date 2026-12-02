@@ -315,7 +315,7 @@ There are also 62,453 "no match" entries (598 in manual publications, 61,855 in 
 - 8 cases of one reference labelled for 2 entries: all are the same work cited twice, with an explanatory note.
 - A scan of the labels with an identical title but conflicting authors found **1 wrong label**, now fixed: `NielsenChuang` (the book by Nielsen & Chuang, not on arXiv) was labelled as `1210.0736`, an unrelated paper of the same title by Ya-Zhen Wang (2012).
 
-**Unbiased measurement of the automatic rules** on the manual labels of the 4 ranges never used for tuning: precision **0.999**, recall **0.986** (832 correct, 1 wrong, 12 missed). The only wrong case is a DOI that S2 attached to the wrong paper. The misses are mostly titles of ≤ 2 words (R3 requires ≥ 3 words), renamed papers and transliterated names (Schütz/Schuetz). Details in `auto_vs_manual_4ranges.csv`.
+**Unbiased measurement of the automatic rules** on the manual labels of the 4 ranges never used for tuning: precision **0.999**, recall **0.987** (832 correct, 1 wrong, 11 missed). The only wrong case is a DOI that S2 attached to the wrong paper. The misses are mostly titles of ≤ 2 words (R3 requires ≥ 3 words), renamed papers and transliterated names (Schütz/Schuetz). Details in `auto_vs_manual_4ranges.csv`.
 
 **Split** (`--per-range`, seed 11): each range puts exactly 1 manual + 1 automatic publication into test, and 1 + 1 into valid.
 
