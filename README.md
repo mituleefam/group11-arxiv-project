@@ -828,8 +828,8 @@ python src/m3/validate_m3.py --dir HF_DIR
 python src/tests/m3/test_features.py        # one script per step in src/tests/m3/
 ```
 
-`pipeline_m3.py` runs steps 1, 3 and 4 in one command, but its split step does not use `--per-range`. To keep the
-official split, run step 3 as above and start the pipeline after it with `--from features`.
+`pipeline_m3.py --tables M2_TABLES --data-dir M1_DATA_DIR [...] --work WORK` runs steps 1, 3 and 4 in one command (without
+`feature_report.py`), with the same split; the labels of step 2 must be in `WORK` by then (`--from STEP` starts later).
 
 ### 10.3. Labels
 

@@ -2,12 +2,16 @@
 is not written yet is skipped.
 
     python src/m3/pipeline_m3.py --tables M2_TABLES --data-dir M1_DATA_DIR [...] --work WORK_DIR
-                                 [--labels LABELS.csv] [--members 5] [--seed 11] [--from STEP]
+                                 [--labels LABELS.csv] [--seed 11] [--from STEP]
 
 Steps, in order:
   data        m3_data.py      entries_clean.parquet, references_clean.parquet (Member 1)
   candidates  candidates.py   candidates.parquet, paper_stats.csv             (Member 1)
   split       split.py        splits.json, needs --labels                     (Member 1)
+              the official split: --per-range (1 manual + 1 automatic publication
+              of every member's range in test, and in valid), and only the
+              publications with n > 0 in split_rankable.csv (merge_labels.py) can
+              be drawn, or in paper_stats.csv when that file does not exist
   features    features.py     features.parquet                                (Member 3)
   model       modeling/train.py     models chosen by cross-validation          (Member 4)
   predict     modeling/predict.py   predictions.parquet                        (Member 4)
@@ -47,8 +51,10 @@ def command(step: str, args) -> list[str] | None:
         labels = args.labels or next((p for p in (args.work / "labels.csv", args.work / "labels.parquet") if p.is_file()), None)
         if labels is None:
             return []
-        return base + ["--labels", str(labels), "--members", str(args.members), "--seed", str(args.seed),
-                       "--stats", str(args.work / "paper_stats.csv"), "--out", str(args.work / "splits.json")]
+        stats = next((p for p in (args.work / "split_rankable.csv", args.work / "paper_stats.csv") if p.is_file()),
+                     args.work / "paper_stats.csv")
+        return base + ["--labels", str(labels), "--per-range", "--seed", str(args.seed),
+                       "--stats", str(stats), "--out", str(args.work / "splits.json")]
     return base + ["--work", str(args.work)]
 
 
@@ -58,7 +64,6 @@ def main(argv=None) -> int:
     p.add_argument("--data-dir", nargs="+", required=True)
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--labels", type=Path)
-    p.add_argument("--members", type=int, default=5)
     p.add_argument("--seed", type=int, default=11)
     p.add_argument("--from", dest="start", choices=STEPS, default="data")
     args = p.parse_args(argv)

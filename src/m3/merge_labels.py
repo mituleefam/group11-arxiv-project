@@ -39,7 +39,7 @@ other references of the same publication as no. The candidates of an
 is_match = false entry are never used as negatives: the automatic rules miss
 some true pairs on purpose (precision first).
 
-Then:  python src/m3/split.py --labels WORK/labels.csv --members 5 --seed 11 \\
+Then:  python src/m3/split.py --labels WORK/labels.csv --seed 11 --per-range \\
            --stats WORK/split_rankable.csv --out WORK/splits.json
 """
 

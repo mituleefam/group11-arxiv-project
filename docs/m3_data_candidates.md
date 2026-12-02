@@ -24,7 +24,7 @@ The command runs `m3_data.py` → `candidates.py` → `split.py` (once a label f
 ```bash
 python src/m3/m3_data.py --tables M2_TABLES --data-dir M1_DATA_DIR --out WORK
 python src/m3/candidates.py --work WORK
-python src/m3/split.py --labels WORK/labels.csv --members 5 --seed 11 --stats WORK/paper_stats.csv --out WORK/splits.json
+python src/m3/split.py --labels WORK/labels.csv --seed 11 --per-range --stats WORK/split_rankable.csv --out WORK/splits.json
 python src/m3/snapshot_diff.py --old WORK_OLD --new WORK_NEW --out diff.csv --labels WORK/labels.csv
 python src/tests/m3/test_data_candidates_split.py
 ```
@@ -165,7 +165,7 @@ Convention for the later steps (Members 3, 4): every script runs as
 python src/m3/<script>.py --work WORK
 ```
 
-and reads and writes its files in `WORK` (`features.parquet`, the models, `predictions`...). The pipeline calls `features.py`, `modeling/train.py`, `modeling/predict.py` and `modeling/evaluate.py` in order, when the files are present.
+and reads and writes its files in `WORK` (`features.parquet`, the models, `predictions`...). The pipeline calls `features.py`, `modeling/train.py`, `modeling/predict.py` and `modeling/evaluate.py` in order, when the files are present. Its split step makes the official split (`--per-range`, with `split_rankable.csv` when `merge_labels.py` has written it).
 
 ## Trial run on Bao's range
 

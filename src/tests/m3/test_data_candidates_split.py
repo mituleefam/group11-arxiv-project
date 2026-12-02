@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import shutil
@@ -280,6 +281,20 @@ class DataTests(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIn("[split] skipped: no label file", out.stdout)
         self.assertTrue((self.work / "candidates.parquet").is_file())
+
+    def test_pipeline_makes_the_official_split(self):
+        import pipeline_m3
+        args = argparse.Namespace(work=self.work, labels=self.root / "labels.csv", seed=11)
+        rankable = self.work / "split_rankable.csv"
+        self.work.mkdir(parents=True, exist_ok=True)
+        rankable.unlink(missing_ok=True)
+        cmd = pipeline_m3.command("split", args)
+        self.assertIn("--per-range", cmd)
+        self.assertEqual(cmd[cmd.index("--stats") + 1], str(self.work / "paper_stats.csv"))
+        rankable.write_text("arxiv_id,n\n", encoding="utf-8")
+        cmd = pipeline_m3.command("split", args)
+        rankable.unlink()
+        self.assertEqual(cmd[cmd.index("--stats") + 1], str(rankable))
 
 
 class SplitTests(unittest.TestCase):
