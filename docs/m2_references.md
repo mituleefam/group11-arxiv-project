@@ -208,6 +208,10 @@ structured sources, renaming every `\cite` variant, and a 2-version publication 
 Performance (measured in a sandbox): 1 version with 3,000 `.bib` entries + 300 `\bibitem`s,
 and the deduplication of 4 versions (5,200 rows), take about 0.7 seconds.
 
+`python src/tests/m2/test_bib_speed.py` (8 tests) checks that the faster reading of large `.bib` files
+(section 10) gives the same references as before; `python src/tests/m2/test_bib_edge_cases.py` (12 tests)
+gives the expected result of the `.bib` cases of section 11.
+
 ## 9. Adding `.bbl` files to a corpus already crawled (`fetch_bbl.py`)
 
 The first crawl kept only `.tex` and `.bib`. This script downloads again only the versions that have citations
@@ -231,3 +235,132 @@ It can be run again: versions that already have a `.bbl` are not selected any mo
 - `dedup_bibtex.py` does not use non-distinctive titles such as `(ATLAS Collaboration)`, `accessed...` or strings of numbers as grounds for merging. Titles with different model versions (`GPT-5.4` / `GPT-4 Turbo` / `GPT-3.5`) are not merged just because their keys look alike. The same citation key used for two different documents still needs manual review, since a global `\cite` rename cannot be inferred reliably.
 - `bibtex_converter.py` expands some astronomy journal-name macros in the `journal` field and accepts years from 1600 to the current year + 1, so the start of an arXiv ID is not taken for a year.
 - See `src/tests/m2/test_full_fixes.py` to reproduce the regression tests.
+
+## 10. Large `.bib` files (2026-11)
+
+**What the group benchmark showed.** In the Colab run of the five ranges (data of the report, `data/m2/papers.csv.gz`),
+25 publications out of 25,000 (0.1%) took 10.6% of the parse time, up to 134 s for one publication against a
+median of 0.37 s. Their size does not explain it (correlation 0.26 with the number of characters); what they share
+is a `.bib` file of 80,000–170,000 entries (a group's shared bibliography) of which they cite about 100. Over the
+whole corpus, 5.51 million of the 6.87 million `.bib` entries read were dropped as uncited, and the publications
+with more than 1,000 `.bib` entries took 18.9% of the parse time.
+
+**Why.** `parse_bib` read every entry field by field before `parse` dropped the uncited ones, and each field went
+through `read_braced`, which walked the text one character at a time in Python. A version re-read the whole file.
+
+**Change** (same output, less work):
+
+| Where | Before | After |
+|---|---|---|
+| `ref_text.read_braced` | a Python loop over every character | a regular expression jumps from one brace (or `\x` escape) to the next; the text between braces is skipped in C. Same result: `_read_braced_walk` keeps the old loop, and the tests compare both on random strings |
+| `bibitem_parser.parse_bib(content, origin, keep=None)` | fields of every entry | with `keep` (lower-case keys), the fields of the other entries are not read; the entries are still returned (key, type, empty fields), so `bib_entries_total`, `bib_uncited_dropped` and the duplicate count do not change. `@string` is always read. Without `keep` (as `diagnose_m2_warnings.py` calls it) nothing changes |
+| `bibitem_parser.parse` → `_read_bib_files` | – | passes the cited keys as `keep`, plus the entries they reach through `crossref` (a parent lends its fields even when it is not cited, and may have its own parent): a pass that meets a `crossref` to an entry not read yet reads the files again with it. With `\nocite{*}` or no `\cite`, every entry is read, as before |
+| `bibitem_parser._crossref` | an entry whose `crossref` names itself raised `RuntimeError` | such an entry is skipped (no publication of the group has one: no M2 failure) |
+
+**Checks.**
+- `src/tests/m2/test_bib_speed.py`: `read_braced` against the old loop on 3,000 random strings at every position;
+  `parse` against "read every entry" on 150 random documents (`@string`, `#`, crossref chains in both orders and
+  to itself, duplicate keys across two files, `(...)` entries, an unclosed entry, an `@` inside a value, `\nocite{*}`):
+  same entries and same `LAST_STATS`; only the cited entries are read field by field; crossref to uncited
+  grandparents.
+- All the M2 tests pass (183).
+- Real data, `pipeline_m2.py --force` with the code of `main` and with this change:
+  - range 2605.12338–2605.17337 (5,000 publications): the `elements` (2,513,189 rows), `hierarchy` (3,340,065) and
+    `bibtex` (223,638) tables are identical;
+  - the 16 publications of range 2512.13231–2512.18230 with more than 5,000 `.bib` entries: every file of
+    `parsed/` is identical.
+
+**Time** (a 4-core Windows laptop, one worker, the sum of the `seconds` of `logs/parse_log.csv`; local times,
+not the Colab benchmark):
+
+| Publications | Old | New |
+|---|---|---|
+| the 16 of range 2512.13231–2512.18230 with > 5,000 `.bib` entries, old and new code run in turn, the order swapped from one publication to the next | 310.6 s | **57.9 s** (5.4× faster) |
+| the slowest of them, 2512.16378 (4 versions, 339,597 `.bib` entries read, 348 used) | 86.7 s | **11.4 s** |
+| 400 random publications of range 2605.12338–2605.17337, 8 batches of 50, new code first in each batch | 116.2 s | 97.9 s |
+
+With the old code first in each batch, the same 400 publications gave 182.0 s against 105.0 s: the first run
+of a batch also reads the files from disk, so that order favours the new code and the table keeps the other one.
+A sequential run of the whole range (old code, then new code half an hour later) was not usable for timing: the
+second run was 1.1–1.5 times slower on the same publications, including those whose `.bib` the change does not
+touch. The M2 benchmark was not run again with this code: the official M2 figures stay those of tag
+`m2-final`.
+
+## 11. Three `.bib` cases read more correctly (2026-11)
+
+A review of section 10 pointed at three behaviours of the `.bib` reader that section 10 had kept on purpose
+(to prove the same output). They were measured on every `.bib` file of ranges 2605.12338–2605.17337 and
+2512.13231–2512.18230 (11,161 files, 3.24 million `@` heads) before changing anything:
+
+| Case | Before | Found | After |
+|---|---|---|---|
+| `@type( ... )` entries | the entry ended at the first `)` followed by a newline | 38,923 such entries (mostly `@String(...)`); 88 end elsewhere by the depth rule, 78 have no `)` + newline at all, e.g. `@String` lines ended by `\r` only (2605.14278 `main.bib`) | `ref_text.read_parened`: the `)` outside every `{...}` and outside `"..."`, as BibTeX reads it; `\r` line ends, a space after `)` and the end of the file are fine |
+| an `@word{` inside the entry before | read as an entry of its own | 1,533 such heads: 886 + 10 + 15 are **real entries** that a missing brace of the entry before swallowed (`IEEEfull.bib` of 2605.14298), 36 are text of a value in the middle of a line (`"Proceedings of ... @WMT{'}17"` in ACL Anthology booktitles of 2605.13373, `@Edo{\dots}`) | a head inside the entry before, in the middle of a line, is an entry only when it looks like one (`key,` then `name =`); a head at the start of a line is still an entry. Skipping the whole body instead would have lost about 900 real references |
+| `crossref` chains | one pass in file order: a child placed before its parent missed the grandparent's fields | 6,565 entries with `crossref`, 70 chains of 2+ levels (`software.bib` of 2605.12445), 1 entry naming itself (2605.16251 `sapref.bib`, not read by M2 there because the document names the `.bib` by an absolute path) | `_crossref` completes the parent before the child, whatever the order; a chain that comes back to one of its own entries stops |
+
+**Effect on the tables: none on these two ranges.** `pipeline_m2.py --force` with the code of section 10 and
+with this code, on the 808 publications of the two ranges whose `.bib` files hold a `(` entry, an `@` in the
+middle of a line or a `crossref` (the other publications go through exactly the same code): every file of
+`parsed/` (`bibtex.json`, `elements.json`, `hierarchy.json`, `cite_rename_map.json`) is identical. The changes
+show in the counts only, e.g. 2605.13373 `anthology.bib` holds 52,272 entries instead of 52,280. Reasons: the
+36 non-entries are never cited (they would become rows only under `\nocite{*}` or without any `\cite`); the
+`@String` definitions lost by the old `)` rule were found again because the reader went on looking for `@`
+inside the swallowed text; no cited child sits before its parent in a 2-level chain.
+
+Against the official M2 output itself (`benchmark_ms2_main/Quan_m2.tar.gz`, tag `m2-final` run on Colab),
+19,994 of the 20,000 `parsed/` files of range 2605.12338–2605.17337 are byte-identical, every `bibtex.json`
+included. The 6 others (`elements.json`, `hierarchy.json`) belong to 3 publications whose file names the Windows
+laptop of the test cannot hold (a folder `aux` in 2605.15228 and 2605.15519; `Auditing_algorithm.tex` and
+`Auditing_Algorithm.tex` in 2605.15648), not to the `.bib` reading.
+
+**After a second review:**
+- *Entries inside `@comment{...}` are still read, on purpose.* BibTeX 0.99 reads them too (to disable an entry
+  one removes its `@`). 2605.16246 wraps 10 entries in `@Comment{ % UNUSED ... }` and its text cites 6 of them
+  (`hastings1970mcmc`, `metropolis1953equation`, ...): skipping the content of `@comment` would lose 6 real
+  references. Tests: `CommentTest`.
+- *One pass over the braces of a file* (`_brace_ends`) gives the end of every entry, the same as `read_braced`
+  at each `{` (tested on random files). Before, an entry without its closing brace read the file again up to
+  its end, once per such entry (109 unclosed entries in the two ranges); a 170,000-entry file with 170 broken
+  entries is now read in one pass (`LargeMalformedFileTest`).
+- A `crossref` loop is logged as a warning (`crossref loop: a -> b -> a`).
+- The speed test compares the cited-only reading with reading every entry on the same machine, instead of a
+  fixed number of seconds.
+
+**Time:** the 17 publications of range 2512.13231–2512.18230 with > 5,000 `.bib` entries take 49.1 s with this
+code against 49.8 s with the code of section 10 (local laptop, the two run in turn).
+
+**Tests:** `src/tests/m2/test_bib_edge_cases.py` (12 tests, each with its expected result: `\r` line ends,
+end of file, `)` inside braces and quotes, two entries on one line, `@WMT{'}17`, an entry swallowed by a
+missing brace, crossref chains in both orders, a loop, an entry naming itself, a parent in another file).
+All M2 tests: 195.
+
+**Checking a range on Colab** (not a benchmark): `src/notebooks/m2_parse_trial_colab.ipynb` with
+`NGUON` = the range's folder of `benchmark_ms1_main` (it holds `snapshots/`), `SO_BAI = None` and
+`BRANCH` = the branch of this change, run up to "Bước 4"; then, in a cell added for the session only, compare its
+`parsed/` files with the official ones:
+
+```python
+import tarfile, os
+CHINH_THUC = "/content/drive/MyDrive/benchmark_ms2_main/Quan_m2.tar.gz"  # the same range as NGUON
+FILES = ("bibtex.json", "elements.json", "hierarchy.json", "cite_rename_map.json")
+giong = khac = thieu = 0
+vi_du = []
+with tarfile.open(CHINH_THUC, "r|gz") as tar:  # read in order: fast
+    for m in tar:
+        parts = m.name.split("/")
+        if not m.isfile() or len(parts) != 4 or parts[0] != "corpus" or parts[3] not in FILES:
+            continue
+        moi = f"{DATA}/corpus/{parts[1]}/parsed/{parts[3]}"
+        if not os.path.exists(moi):
+            thieu += 1
+        elif open(moi, "rb").read() == tar.extractfile(m).read():
+            giong += 1
+        else:
+            khac += 1
+            vi_du.append(m.name)
+print(f"Giống hệt bản chính thức: {giong} file | khác: {khac} | không có ở lần này: {thieu}")
+print(*vi_du[:30], sep="\n")
+```
+
+If every file is identical, nothing after M2 (the M3 data, labels, model, predictions, the Hugging Face
+datasets) needs to be run again.
