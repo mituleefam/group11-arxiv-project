@@ -334,32 +334,31 @@ end of file, `)` inside braces and quotes, two entries on one line, `@WMT{'}17`,
 missing brace, crossref chains in both orders, a loop, an entry naming itself, a parent in another file).
 All M2 tests: 195.
 
-**Checking a range on Colab** (not a benchmark): `src/notebooks/m2_parse_trial_colab.ipynb` with
-`NGUON` = the range's folder of `benchmark_ms1_main` (it holds `snapshots/`), `SO_BAI = None` and
-`BRANCH` = the branch of this change, run up to "Bước 4"; then, in a cell added for the session only, compare its
-`parsed/` files with the official ones:
+**Checking a range on Colab** (not a benchmark): restore the range's Milestone 1 backups into `DATA`
+(`python src/snapshot.py restore --data-dir DATA --backup-dir <range>/snapshots`), parse it with the code of
+this change (`python src/pipeline_m2.py --data-dir DATA --workers 2 --force`), then compare its `parsed/`
+files with those of the official run (`OFFICIAL`, the range's `<range>_m2.tar.gz`):
 
 ```python
 import tarfile, os
-CHINH_THUC = "/content/drive/MyDrive/benchmark_ms2_main/Quan_m2.tar.gz"  # the same range as NGUON
 FILES = ("bibtex.json", "elements.json", "hierarchy.json", "cite_rename_map.json")
-giong = khac = thieu = 0
-vi_du = []
-with tarfile.open(CHINH_THUC, "r|gz") as tar:  # read in order: fast
+same = different = missing = 0
+examples = []
+with tarfile.open(OFFICIAL, "r|gz") as tar:  # read in order: fast
     for m in tar:
         parts = m.name.split("/")
         if not m.isfile() or len(parts) != 4 or parts[0] != "corpus" or parts[3] not in FILES:
             continue
-        moi = f"{DATA}/corpus/{parts[1]}/parsed/{parts[3]}"
-        if not os.path.exists(moi):
-            thieu += 1
-        elif open(moi, "rb").read() == tar.extractfile(m).read():
-            giong += 1
+        new = f"{DATA}/corpus/{parts[1]}/parsed/{parts[3]}"
+        if not os.path.exists(new):
+            missing += 1
+        elif open(new, "rb").read() == tar.extractfile(m).read():
+            same += 1
         else:
-            khac += 1
-            vi_du.append(m.name)
-print(f"Giống hệt bản chính thức: {giong} file | khác: {khac} | không có ở lần này: {thieu}")
-print(*vi_du[:30], sep="\n")
+            different += 1
+            examples.append(m.name)
+print(f"identical to the official run: {same} files | different: {different} | missing in this run: {missing}")
+print(*examples[:30], sep="\n")
 ```
 
 If every file is identical, nothing after M2 (the M3 data, labels, model, predictions, the Hugging Face

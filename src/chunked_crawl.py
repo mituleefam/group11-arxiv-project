@@ -51,7 +51,7 @@ logged in <backup_dir>/snapshot_log.csv.
     python src/chunked_crawl.py /content/g11/plan.json
     python src/chunked_crawl.py /content/g11/plan.json --restore-only
 
-plan.json (written by the Colab notebook):
+plan.json (see README section 2.4):
     {"chunk_size": 1000, "kaggle_dates": true, "max_wait_minutes": 30,
      "runs": [{"name": "AQuan", "start": "2605.12338", "end": "2605.17337",
                "data_dir": "/content/g11/AQuan_2605-12338_2605-17337",

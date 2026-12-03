@@ -11,7 +11,6 @@ This part covers **the IDs of the LaTeX elements after standardisation**, the va
 | `statistics_m2.py` | Summarises the parsing coverage, the element/citation counts before and after deduplication, and the error categories. |
 | `benchmark_m2.py` | Calls the existing M1 `benchmark.py` to measure the whole M2 pipeline, and adds its own summary log. |
 | `tests/m2/test_validate_stats.py` | Tests of the Registry, validation, statistics and integration on synthetic data. |
-| `notebooks/m2_benchmark_colab.ipynb` | Runs the tests and the benchmark on Colab CPU-only with the group's M1 corpus. |
 
 ## Integration with the pipeline
 
@@ -23,7 +22,7 @@ This part covers **the IDs of the LaTeX elements after standardisation**, the va
 
 ## Checks and outputs
 
-The full Milestone 2 run order, including the step that adds the missing `.bbl` files before parsing, is in `README.md` section 8.2. The commands below are only a trial on 5 publications.
+The full Milestone 2 run order, including the step that adds the missing `.bbl` files before parsing, is in `README.md` section 3.1. The commands below are only a trial on 5 publications.
 
 Run them from **the repository root**, with `data/` being an existing Milestone 1 corpus (not part of the source repository):
 

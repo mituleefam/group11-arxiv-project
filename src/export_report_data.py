@@ -14,7 +14,7 @@ Usage (each argument is a member's --data-dir, optionally named NAME=PATH):
         m2=... m3=... m4=... m5=... \
         --one-machine --assigned-ids m1=<backup>/ds_id.txt m2=... \
         --paper-timings /content/g11/paper_timing/paper_timings.csv \
-        --out ../mst1-book/data/m1
+        --out ../group11-arxiv-project-jupyter-book/data/m1
 
 --one-machine: the ranges were crawled one after the other on one runtime
 (chunked_crawl.py); the group's disk peak then adds up the folders kept on
@@ -178,7 +178,7 @@ def git_commit() -> str | None:
 def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Export aggregated tables for the Jupyter Book")
     parser.add_argument("folders", nargs="+", metavar="[NAME=]DATA_DIR")
-    parser.add_argument("--out", type=Path, required=True, help="e.g. ../mst1-book/data/m1")
+    parser.add_argument("--out", type=Path, required=True, help="e.g. ../group11-arxiv-project-jupyter-book/data/m1")
     parser.add_argument("--max-samples", type=int, default=2000, help="samples kept per benchmark run")
     parser.add_argument("--max-issues", type=int, default=500, help="non-PASS rows kept per member")
     parser.add_argument("--one-machine", action="store_true",

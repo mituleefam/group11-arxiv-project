@@ -18,10 +18,8 @@ Evidence names: `m2_bplus_step24_evidence_20261130_101910_051435.zip`, `m2_bplus
 
 RSS is sampled process-tree RSS (shared pages can be counted more than once; transient peaks can be missed). Two runs per configuration and a nonrepresentative targeted sample do not establish statistical significance. No general speedup or RAM reduction across 25,000 papers has been measured yet. Full benchmark must use the integrated commit and audit any output differences; a matching hash for the four selected JSON outputs is not proof of all possible downstream behavior. M3 compatibility and report updates remain pending.
 
-## Integrated candidate and benchmark handoff
+## Integrated code and full benchmark
 
-- Integrated source commit: `607d56c9817fca67eb742a63174888e0aef5a974` (`m2/bib-opt-plus-core`), remote verified in STEP 29R evidence `m2_core_step29_evidence_20261130_040446_101582.zip`.
+- Integrated source commit: `607d56c9817fca67eb742a63174888e0aef5a974` (`m2/bib-opt-plus-core`, merged into `main`), remote verified in STEP 29R evidence `m2_core_step29_evidence_20261130_040446_101582.zip`. The Milestone 2 modules on `main` are identical to this commit.
 - Integration tests: 227/227 before merge, 249/249 after merge (including 22 handtyped-reference tests); all six core source hashes preserved.
-- The READY v2 notebook pins the integrated source commit above, not the latest branch HEAD. The handoff commit changes notebook/docs only.
-- Review [the READY v2 notebook](../src/notebooks/m2_full_core_benchmark_ready_v2.ipynb) and [the runbook](m2_full_benchmark_runbook.md) on the PR before authorizing a single runner to benchmark all five ranges.
-- READY v2 includes per-range validation, reference statistics and statistics, measured merged export, group report, Jupyter Book data export and separate range/merge checkpoints. Full-corpus execution, output audit, downstream M3 verification and formal acceptance remain pending.
+- Full benchmark: the five ranges (25,000 publications) were parsed with this commit on 30/11/2026, on Colab CPU-only, one range after another with `benchmark_m2.py --force --workers 2`, followed by the measured `pipeline_m2.py --export-only` merge and `group_benchmark.py --m2` (the commands of README section 3). Every range has the same number of elements, tree edges and BibTeX entries as the first official run (tag `m2-final`), and the same validation results. The only byte-level difference is in `bibtex.json` of 2511.22344, where three `journal` fields that the old reader left as raw `@String` macros are now expanded. The measurements are in chapter 13 of the Jupyter Book.

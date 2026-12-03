@@ -49,7 +49,7 @@ these files further in the commits listed in the table.
 | "The reference metadata must additionally be crawled for each publication via the Semantic Scholar API" | `references.py` (Member 3), Quan added `/paper/batch` |
 | "Keep one working folder per publication, for example folder 2310-12345" | `common.DataLayout`: `corpus/<yymm-id>/` |
 | "running time and memory footprint ... the maximum disk storage required" | `benchmark.py` (Member 4), `group_benchmark.py` (Quan) |
-| "The testbed for the final benchmarking is a Google Colab instance running on CPU-only mode." | The notebook `src/notebooks/m1_crawl_group_colab.ipynb` |
+| "The testbed for the final benchmarking is a Google Colab instance running on CPU-only mode." | `chunked_crawl.py` run on a Colab CPU-only runtime (README sections 2.4 and 5) |
 
 ---
 
@@ -129,7 +129,7 @@ no module calls `sleep` on its own:
   at the end of a wait only **1 probe request** is sent, and the other connections resume only after a
   normal answer. Reason, from the real 5,200-ID run log: 46% of the time was waiting, including 92
   minutes in a row where each 429 cost a 5-minute wait although arXiv still delivered most files.
-- **8 download connections** (set with `KET_NOI` in Step 1 of the notebook, at most 10): a file
+- **8 download connections** (set with the environment variable `ARXIV_CONNECTIONS`, at most 10): a file
   takes about 5.5 s to arrive in full, so 6 connections reach only about 55% of the 2 requests/s pace.
   The pace does not change: more connections do not raise the number of requests per second.
 - **Bounded giving up**: when arXiv keeps refusing for 30 minutes (`--max-wait-minutes`), the crawler stops
@@ -208,11 +208,13 @@ downloads deleted on Drive went to the Trash and filled up the Drive.
   peak RAM, size, number of requests, arXiv waiting time, number of refusals.
   This tool sends no request.
 
-### 3.10. Colab notebooks
+### 3.10. Running on Colab
 
-- `src/notebooks/m1_crawl_group_colab.ipynb`: the official run for the whole group; fill in the ID range and
-  run it. The Semantic Scholar key is kept in Colab *Secrets*, never written in the code.
-- `src/notebooks/m1_crawl_trial_colab.ipynb`: a trial run on about 100 IDs before the real run.
+- The group ran `chunked_crawl.py` (section 3.9) on a Colab CPU-only runtime, first on a trial range of
+  about 100 IDs, then on the five ranges. The commands are in the README (sections 2.4 and 5). The Colab
+  notebooks the group used for this are no longer in the repository; they only wrapped these commands.
+- The Semantic Scholar key and the proxy/AWS keys are kept in Colab *Secrets* and passed to the crawler as
+  environment variables, never written in the code.
 - Proxies, WARP and AWS are **optional**, see section 3.11.
 
 ### 3.11. Changing the route (IP): Webshare proxies, WARP, AWS API Gateway
@@ -229,10 +231,10 @@ IPs add backup routes, they do not send faster. All of it is in `rate_limiter.py
 | Route | Added by | Used for | Turned on with |
 | :-- | :-- | :-- | :-- |
 | Colab's network | (default) | Every request | Always there |
-| **Webshare proxies** (`ProxyPool`) | Quan, `a1582b5` | Rotating the arXiv **API** requests (and large files, last row of the table) | `DUNG_PROXY` in Step 1 + each member's own secret `ARXIV_PROXIES` (never in the code; `proxies.txt` is not committed) |
-| **Cloudflare WARP** | Quan, notebook `ca0fe44` | Downloading **source files**: a second IP next to Colab's | `DUNG_WARP` in Step 1; the notebook installs `wgcf` + `wireproxy` (SOCKS5 port `127.0.0.1:40000`), and the crawler picks it up when the port is open |
-| **AWS API Gateway** (`requests-ip-rotator`) | Quan, `ddeecb9` | API requests, and by default source files too, go through the gateway of an AWS account | `DUNG_AWS` (and `AWS_TAI_FILE`) in Step 1 + 2 secrets `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`; without the keys, the library or a gateway, it turns itself off |
-| **Several Webshare accounts for large files** | Quan, `ddeecb9` | Files AWS cannot carry (> 10 MB) | `WEBSHARE_FILE_LON` in Step 1 (sets `ARXIV_PROXY_LARGE_FILES=1`); needs both AWS and `DUNG_PROXY` |
+| **Webshare proxies** (`ProxyPool`) | Quan, `a1582b5` | Rotating the arXiv **API** requests (and large files, last row of the table) | The environment variable `ARXIV_PROXIES`, from each member's own Colab secret (never in the code; `proxies.txt` is not committed) |
+| **Cloudflare WARP** | Quan, notebook `ca0fe44` | Downloading **source files**: a second IP next to Colab's | A SOCKS5 proxy on `127.0.0.1:40000` (`WARP_PORT`); the group started it with `wgcf` + `wireproxy` on the runtime, and the crawler picks it up when the port is open |
+| **AWS API Gateway** (`requests-ip-rotator`) | Quan, `ddeecb9` | API requests, and by default source files too, go through the gateway of an AWS account | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (`ARXIV_AWS_FILES=0`: API requests only); without the keys, the library or a gateway, it turns itself off |
+| **Several Webshare accounts for large files** | Quan, `ddeecb9` | Files AWS cannot carry (> 10 MB) | `ARXIV_PROXY_LARGE_FILES=1`; needs both AWS and `ARXIV_PROXIES` |
 
 Accompanying techniques:
 
@@ -249,7 +251,7 @@ Accompanying techniques:
   5,000-ID run of 06/11 had 610 such errors, all 610 on files of 10–90 MB. The 161 504 errors
   (`Network error communicating with endpoint`, `Endpoint request timed out`) were almost all on
   smaller files. That 500 error on a source file is therefore treated as "over 10 MB": the file takes the
-  large-file rotation (with Webshare when `WEBSHARE_FILE_LON` is on), it does not count as an AWS failure (AWS is not
+  large-file rotation (with Webshare when `ARXIV_PROXY_LARGE_FILES` is on), it does not count as an AWS failure (AWS is not
   set aside for 5 minutes), and the other versions of the same paper no longer try AWS either. The gateway is declared
   with the binary type `*/*` so that `.tar.gz` files are not turned into text. When arXiv returns 403 through AWS 3 times
   while Colab/WARP still download, AWS is turned off for the rest of the run.
@@ -265,34 +267,32 @@ Accompanying techniques:
   increasing the number of machines used to make requests". The lecturer allows it within the
   course, but the arXiv terms still say this; the report should state both.
 - **Colab**: the Colab FAQ does not allow "connecting to remote proxies". If the runtime is cut
-  unexpectedly while proxies/WARP are on, set `DUNG_PROXY` and `DUNG_WARP` to `False`.
+  unexpectedly while proxies/WARP are on, unset `ARXIV_PROXIES` and stop WARP.
 - **Cost**: AWS API Gateway charges per request; the free Webshare plan has 1 GB/month.
-- **In the repository's notebook**: Step 1 has `DUNG_AWS`, `AWS_TAI_FILE`, `AWS_VUNG`,
-  `WEBSHARE_FILE_LON`; Step 4 loads the 2 AWS keys from *Secrets*, installs `requests-ip-rotator` and
-  `boto3` (not in `requirements.txt`, installed only when AWS is on) and tests the API Gateway
-  permission in each region; a missing gateway is created by `requests-ip-rotator` when the crawler
-  starts. Without keys or permissions the crawler still runs normally, just without the AWS route.
+- **Libraries**: the AWS route needs `requests-ip-rotator` and `boto3` (`pip install requests-ip-rotator
+  boto3`), and WARP needs `requests[socks]`; none of them is in `requirements.txt`. A missing gateway is
+  created by `requests-ip-rotator` when the crawler starts. Without keys or permissions the crawler still
+  runs normally, just without the AWS route.
 
 #### Turning on the AWS route: what the code needs and what must be respected
 
-In each region of `AWS_VUNG` (the variable `ARXIV_AWS_REGIONS`), `requests-ip-rotator` reuses the
+In each region of `ARXIV_AWS_REGIONS`, `requests-ip-rotator` reuses the
 gateway named `https://export.arxiv.org - IP Rotate API`, and creates one when there is none.
 An account registered with a university e-mail belongs to the university's AWS Organization: the
 Organization's SCP blocks API Gateway in every region except `ap-southeast-2` (measured on 06/11), so
-`AWS_VUNG` defaults to `ap-southeast-2`; when it is empty, the library uses its default region list and
+the group set `ARXIV_AWS_REGIONS=ap-southeast-2`; when it is empty, the library uses its default region list and
 stops at the first blocked region. The AWS route is on only when all 3 items below are present; when any of them
 is missing, the crawler goes on as if there were no AWS (without keys it prints nothing; with keys but a
-failed start-up it prints `[proxy] Lỗi khởi động AWS API Gateway: ...`, "AWS API Gateway start-up error"):
+failed start-up it prints `[proxy] AWS API Gateway start-up error: ...`):
 
 | Needed | Where | Note |
 | :-- | :-- | :-- |
-| The libraries `requests-ip-rotator` and `boto3` | Installed by the notebook in Step 4 when `DUNG_AWS` is on | Not in `requirements.txt` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Colab *Secrets* (with Notebook access on) | Step 4 passes them to the crawler's environment; *Secrets* do not become environment variables by themselves |
-| API Gateway permission in the regions of `AWS_VUNG` | The user's IAM (and the Organization's SCP, if any) | Step 4 tests each region and prints the reason when it is blocked |
+| The libraries `requests-ip-rotator` and `boto3` | `pip install requests-ip-rotator boto3` | Not in `requirements.txt` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Environment variables (on Colab, read from *Secrets* with `userdata.get`) | *Secrets* do not become environment variables by themselves |
+| API Gateway permission in the regions of `ARXIV_AWS_REGIONS` | The user's IAM (and the Organization's SCP, if any) | A blocked region makes the start-up fail with the reason |
 
-The related switches (set in Step 1 of the notebook): `AWS_TAI_FILE = False` (i.e.
-`ARXIV_AWS_FILES=0`) sends only API requests through AWS, with source files going through Colab/WARP (default:
-source files too); `WEBSHARE_FILE_LON` (i.e. `ARXIV_PROXY_LARGE_FILES=1`) sends files over
+The related switches: `ARXIV_AWS_FILES=0` sends only API requests through AWS, with source files going
+through Colab/WARP (default: source files too); `ARXIV_PROXY_LARGE_FILES=1` sends files over
 10 MB through the Webshare rotation instead of Colab/WARP only.
 
 What must be respected when using AWS:
@@ -305,10 +305,11 @@ What must be respected when using AWS:
 - **Turning it off quickly**: removing the 2 key variables (or not installing the library) stops the crawler
   from using AWS, without any code change.
 - **Checking that AWS runs**: with AWS on, start-up prints
-  `[proxy] Đã khởi động AWS API Gateway thành công: N vùng ...` ("AWS API Gateway started: N regions"); without this line
-  there is no AWS route. During the run, `[AWS] ...: gửi lại qua ...` ("sent again through ...") and `aws_fallback`
+  `[proxy] AWS API Gateway started: N regions ...`; without this line
+  there is no AWS route. During the run, `[AWS] ...: sent again through ...` and `aws_fallback`
   in `arxiv_throttle_log.csv` are files AWS could not carry, downloaded again through Colab/WARP;
-  `[AWS] ... tắt AWS cho phần còn lại của bước này` ("AWS turned off for the rest of this step") means arXiv returned 403 through AWS 3 times.
+  `[AWS] ... AWS turned off for the rest of this step` means arXiv returned 403 through AWS 3 times.
+  (The group's run logs, made before these messages were translated, print them in Vietnamese.)
 
 ---
 
@@ -350,30 +351,21 @@ archive" and "those are the only file types the working corpus keeps", so the fi
 and recorded these versions as a limitation.
 
 *Superseded:* after the lecturer's Q&A answer that the references of such papers must not be lost, `extractor.py`
-also keeps `.bbl` files, and `src/fetch_bbl.py` adds them to a corpus crawled earlier (see `README.md` section 8.4).
+also keeps `.bbl` files, and `src/fetch_bbl.py` adds them to a corpus crawled earlier (see `docs/m2_references.md` sections 3 and 9).
 
 ---
 
 ## 5. All switches and parameters
 
-### 5.1. Notebook (Step 1)
+### 5.1. `chunked_crawl.py` (the plan file)
 
-| Variable | Default | Meaning |
+| Key | Group's value | Meaning |
 | :-- | :-- | :-- |
-| `CAC_KHOANG` | (must be filled in) | One line per range: its name and the 4 columns of the sheet. The ranges run one after the other |
-| `THU_MUC_LUU` | `chinh_thuc` (trial: `chay_thu`) | The Drive folder holding the `.tar.gz` saves and the results |
-| `DOAN` | 1000 | Papers per step; a dead runtime redoes only the running step |
-| `NGAY_KAGGLE` | `True` | Submission dates of cited papers from Kaggle instead of the arXiv API |
-| `CHO_TOI_DA` | 30 | Minutes of continuous arXiv refusals before the step stops (it retries once by itself after 15 minutes) |
-| `KET_NOI` | 8 | Files downloading at once, at most 10; the pace stays at 2 requests/second |
-| `DUNG_PROXY` | `True` | Rotate Webshare proxies for API requests (needs the secret `ARXIV_PROXIES`) |
-| `DUNG_WARP` | `True` | The notebook installs WARP as a second IP for downloading files |
-| `DUNG_AWS` | `True` | The AWS API Gateway route (needs the 2 AWS secrets and a usable gateway; skipped otherwise) |
-| `AWS_TAI_FILE` | `True` | With AWS: source files < 10 MB go through AWS too (`False`: API requests only) |
-| `AWS_VUNG` | `"ap-southeast-2"` | The AWS regions used, separated by commas (a university e-mail account may only use this region) |
-| `WEBSHARE_FILE_LON` | `True` | With AWS and proxies: files AWS reports as > 10 MB rotate over Colab + WARP + each Webshare account |
-| `CHAP_NHAN_CON_THIEU` | `False` | `True`: when Step 6 returns code 4 (a few files not downloaded yet), carry on to Step 7 anyway |
-| `FILE_MOI` | `github` | Take the code from the branch `BRANCH`, or upload new `.py` files not pushed yet |
+| `runs` | the five ranges | One item per range: `name`, `start`, `end` (two IDs), `data_dir` (on the runtime's disk), `backup_dir` (on Drive). The ranges run one after the other |
+| `chunk_size` | 1000 | Papers per step; a dead runtime redoes only the running step |
+| `kaggle_dates` | `true` | Submission dates of cited papers from Kaggle instead of the arXiv API |
+| `max_wait_minutes` | 30 | Minutes of continuous arXiv refusals before the step stops (it retries once by itself after 15 minutes) |
+| `kaggle_snapshot` | (not set) | A copy of the Kaggle metadata file already on disk, used instead of downloading it |
 
 ### 5.2. `main.py` (by hand or inside each step)
 
@@ -394,10 +386,11 @@ also keeps `.bbl` files, and `src/fetch_bbl.py` adds them to a corpus crawled ea
 | Variable | Meaning |
 | :-- | :-- |
 | `S2_API_KEY` | Each member's own Semantic Scholar key (1 request/second with a key) |
-| `ARXIV_CONNECTIONS` | Files downloading at once (set by the notebook from `KET_NOI`) |
-| `ARXIV_PROXIES` | The list of Webshare proxies, separated by commas (read by the notebook from the secret) |
+| `ARXIV_CONNECTIONS` | Files downloading at once (the group used 8, at most 10); the pace stays at 2 requests/second |
+| `ARXIV_PROXIES` | The list of Webshare proxies, separated by commas (`http://user:pass@ip:port`) |
 | `WARP_PORT` | The SOCKS5 port of WARP (default 40000) |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Turn on the AWS route (section 3.11) |
+| `ARXIV_AWS_REGIONS` | The AWS regions used, separated by commas (the group used `ap-southeast-2`) |
 | `ARXIV_AWS_FILES` | `0`: source files do not go through AWS |
 | `ARXIV_PROXY_LARGE_FILES` | `1`: files over 10 MB take the Webshare rotation |
 
@@ -439,16 +432,16 @@ The `event` column of `arxiv_throttle_log.csv`:
 
 | Seen | Meaning | Action |
 | :-- | :-- | :-- |
-| `Crawler return code: 0` | Every range finished | Go to Step 7 |
-| Code **4** | Finished, a few arXiv files not delivered yet | *Run all* again 1–2 hours later: only the missing part is done |
-| Code **3** | arXiv kept refusing (it already retried once after 15 minutes) | *Run all* again 1–2 hours later |
-| Code **130** | Stop was pressed | *Run all* again when wanted: it carries on from the unfinished step |
+| `chunked_crawl.py` exit code **0** | Every range finished | Run the validation |
+| Code **4** | Finished, a few arXiv files not delivered yet | Run the same command 1–2 hours later: only the missing part is done |
+| Code **3** | arXiv kept refusing (it already retried once after 15 minutes) | Run the same command 1–2 hours later |
+| Code **130** | Stop was pressed | Run the same command when wanted: it carries on from the unfinished step |
 | Code **1** | A step failed twice, or a Drive save failed | Read the error line just above; if the Drive is full, free space and empty the Trash |
 | `[arXiv] HTTP 429 ... pausing all arXiv requests for N s` | arXiv is overloaded | Normal, let it run |
 | `... put aside for a later pass` | An arXiv file not delivered yet was put aside | Normal, the next pass downloads it |
-| `[proxy] ... bỏ qua 5 phút` ("skipped for 5 minutes") | That proxy has a connection error | If the same proxy keeps appearing, remove it from the secret |
-| The runtime disconnects while proxies/WARP are on | Colab may be blocking proxy connections | Set `DUNG_PROXY`, `DUNG_WARP` to `False` |
-| Step 2 prints `0 bản lưu` ("0 saves") although it ran before | Step 1 was changed, or the wrong Drive account is used | Stop at once and fix Step 1, or the crawl starts again from scratch |
+| `[proxy] ... skipped for 5 min` | That proxy has a connection error | If the same proxy keeps appearing, remove it from `ARXIV_PROXIES` |
+| The runtime disconnects while proxies/WARP are on | Colab may be blocking proxy connections | Unset `ARXIV_PROXIES` and stop WARP |
+| A new runtime restores no archive although the range ran before | The plan's `backup_dir` changed, or the wrong Drive account is mounted | Stop at once and fix the plan, or the crawl starts again from scratch |
 
 ---
 
@@ -479,5 +472,4 @@ python src/main.py --range 2026-05 12338 2026-05 17337 --data-dir data --limit 1
 python src/validate.py --data-dir data
 ```
 
-On Colab: open `src/notebooks/m1_crawl_trial_colab.ipynb`, fill in the name, the ID range and `TU`, `DEN`
-(about 100 IDs), then run it from top to bottom.
+On Colab: the same commands, or `chunked_crawl.py` with a plan of about 100 IDs (README sections 2.4 and 5).

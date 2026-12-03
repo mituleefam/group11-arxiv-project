@@ -1,19 +1,20 @@
 """Export the small tables the Milestone 2 part of the Jupyter Book is built from.
 
 The book is built by GitHub Actions, which cannot read the group's results on Google Drive, and the
-parsed text must not be published before Milestone 3. This tool reads the results that
-notebooks/m2_benchmark_colab.ipynb saved and writes a few aggregated tables (counts, sizes, statuses, timings;
+parsed text must not be published before Milestone 3. This tool reads the results of the Milestone 2
+run (README section 3) and writes a few aggregated tables (counts, sizes, statuses, timings;
 no LaTeX text, no reference titles) into the book repository. It sends no request and changes
 nothing in the results.
 
-Usage. RESULTS is the notebook's result folder on Drive (RESULT_DRIVE, "g11_m2_benchmark"): one
-<range>_m2.tar.gz per range and _merged/ with group_report/, export_logs/ and tables/ (or tables.json).
+Usage. RESULTS is a folder holding one <range>_m2.tar.gz per range (the range's parsed/, logs/ and
+tables/tables.json, saved by the group's Colab run) and _merged/ with group_report/, export_logs/ and
+tables/ (or tables.json).
 
     python src/export_report_data_m2.py --results /content/drive/MyDrive/g11_m2_benchmark \
         --out ../group11-arxiv-project-jupyter-book/data/m2
 
-A range can also be given as NAME=PATH, where PATH is a <range>_m2.tar.gz or a range's data folder
-(m2_work/<range> on the runtime that ran it); the order of the arguments is the order of the book:
+A range can also be given as NAME=PATH, where PATH is a <range>_m2.tar.gz or a range's data folder;
+the order of the arguments is the order of the book:
 
     python src/export_report_data_m2.py Tram=/content/m2_work/Tram Thu=... \
         --merged /content/m2_work/_merged --out <book>/data/m2
@@ -33,7 +34,7 @@ Outputs in --out:
     tables.csv                  tables.json of every range and of the merged tables
     bbl.csv                     fetch_bbl.py's results counted by status (when the range has bbl_log.csv)
 
-Run it after the notebook's sections 8-11 (every range parsed, validated and counted, tables merged).
+Run it once every range is parsed, validated and counted and the tables are merged (README sections 3.1-3.2).
 """
 
 from __future__ import annotations
@@ -260,7 +261,7 @@ def find_ranges(results: Path) -> list[tuple[str, Path]]:
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("ranges", nargs="*", help="NAME=PATH (a <range>_m2.tar.gz or a range's data folder)")
-    p.add_argument("--results", type=Path, help="the notebook's result folder (g11_m2_benchmark)")
+    p.add_argument("--results", type=Path, help="folder of the <range>_m2.tar.gz files and _merged/")
     p.add_argument("--merged", type=Path, help="the _merged folder (default: RESULTS/_merged)")
     p.add_argument("--out", type=Path, required=True, help="<book>/data/m2")
     p.add_argument("--max-samples", type=int, default=400, help="RAM samples kept per run")
@@ -300,7 +301,7 @@ def main(argv=None) -> int:
         rng.read(lambda folder, files, name=name: collector.paper(name, folder, files))
         done = rng.json("m2_done.json")
         if done is None:
-            warnings.append(f"{name}: no m2_done.json, the range was not finished by the notebook")
+            warnings.append(f"{name}: no m2_done.json (the run record the group's Colab run wrote at the end of a range)")
         else:
             done_info[name] = done
         for file in ("parse_log.csv", "reference_log.csv", "validation_report_m2.csv", "summary_statistics_m2.csv",
@@ -349,7 +350,7 @@ def main(argv=None) -> int:
                 row["member"] = "group" if row.get("member", "").upper() == "GROUP" else row.get("member")
                 row.pop("data_dir", None)  # Drive or runtime paths do not belong in the book
         else:
-            warnings.append("no _merged/group_report/group_benchmark_m2.csv: run the notebook's section 10")
+            warnings.append("no _merged/group_report/group_benchmark_m2.csv: run group_benchmark.py --m2 (README section 3.2)")
         gj = args.merged / "group_report" / "group_benchmark_m2.json"
         if gj.is_file():
             group_json = json.loads(gj.read_text(encoding="utf-8"))

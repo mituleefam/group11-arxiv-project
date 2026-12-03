@@ -57,21 +57,21 @@ REF_COLS = ["arxiv_id", "ref_arxiv_id", "ref_title", "ref_authors", "year", "yea
 LABEL_COLS = ["arxiv_id", "citation_key", "label_ref_arxiv_id", "is_match", "source", "labeler", "note"]
 MIN_PER_LABELER = 100  # matched pairs per member (5 publications x 20)
 
-README = """Gán nhãn tay - cách điền
-Mỗi dòng của sheet "entries" là một BibTeX entry của một bài đã chọn (mọi entry của bài).
-1. Đọc title / authors / year / journal / url / doi của entry.
-2. So với các reference CỦA CÙNG BÀI: xem 5 gợi ý cand_1..cand_5 (sắp theo điểm giống), hoặc tra sheet
-   "references" (lọc theo arxiv_id) nếu không gợi ý nào đúng.
-3. Điền label_ref_arxiv_id = ref_arxiv_id của reference đúng (chép y nguyên, ví dụ 1706.03762).
-   Không có reference nào của bài là entry này: để TRỐNG label_ref_arxiv_id.
-4. Điền x vào cột checked khi đã quyết định xong dòng đó (kể cả khi để trống = không có).
-   Dòng chưa có x bị coi là chưa xem, lệnh import sẽ báo.
-   Theo giải đáp của thầy: chỉ cặp (entry, reference) khớp mới là NHÃN. Mỗi bài cần >= 20 cặp khớp;
-   entry "không có" không tính vào 20 và không tính vào MRR@5 (nhưng vẫn đánh x để biết đã xem).
-5. Cột note: ghi chú tuỳ ý (ví dụ "title viết tắt", "bản tạp chí của bài arXiv").
-rule_hint chỉ là gợi ý của luật khớp chính xác (cùng arXiv ID / cùng DOI / title giống hệt); vẫn phải tự kiểm tra.
-Một entry chỉ khớp tối đa một reference. Không sửa các cột khác, không xoá dòng.
-Xong thì chạy: python src/m3/label_sheet.py import --work WORK --sheet <file này> --labeler <tên>
+README = """Manual labelling - how to fill in this sheet
+Each row of the sheet "entries" is one BibTeX entry of a picked publication (every entry of the publication).
+1. Read the entry's title / authors / year / journal / url / doi.
+2. Compare it with the references OF THE SAME PUBLICATION: look at the 5 suggestions cand_1..cand_5 (sorted by
+   similarity), or search the sheet "references" (filter by arxiv_id) when no suggestion is right.
+3. Fill in label_ref_arxiv_id = the ref_arxiv_id of the right reference (copy it exactly, e.g. 1706.03762).
+   When no reference of the publication is this entry: leave label_ref_arxiv_id EMPTY.
+4. Put an x in the column checked once the row is decided (also when it is left empty = no reference).
+   A row without an x counts as not reviewed, and the import command reports it.
+   Per the instructor's answer, only a matched (entry, reference) pair is a LABEL. Each publication needs
+   >= 20 matched pairs; an entry with no reference counts neither towards the 20 nor in MRR@5 (still mark it x).
+5. Column note: any remark (e.g. "abbreviated title", "journal version of the arXiv paper").
+rule_hint is only the hint of the exact matching rules (same arXiv ID / same DOI / identical title); check it yourself.
+An entry matches at most one reference. Do not change the other columns, do not delete rows.
+When done, run: python src/m3/label_sheet.py import --work WORK --sheet <this file> --labeler <name>
 """
 
 

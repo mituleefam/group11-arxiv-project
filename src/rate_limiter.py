@@ -221,7 +221,7 @@ def _socks_available() -> bool:
 
 def _mask(proxy: str) -> str:
     """Hide user:pass when a proxy is printed to the log."""
-    return re.sub(r"//[^@/]*@", "//***@", proxy) if proxy else "mạng gốc"
+    return re.sub(r"//[^@/]*@", "//***@", proxy) if proxy else "direct"
 
 
 # A proxy/WARP route that just failed to connect is skipped for QUARANTINE_SECONDS, then tried again.
@@ -238,8 +238,8 @@ def _quarantine(proxy: str, reason: str) -> None:
         # max: never shorten the pause of an IP/account dropped for good (out of data, 407)
         _bad_until[proxy] = max(_bad_until.get(proxy, 0.0), now + QUARANTINE_SECONDS)
     if new:
-        print(f"[proxy] {_route_name(proxy)}: {reason}, bỏ qua {QUARANTINE_SECONDS / 60:g} phút "
-              f"(request được thử lại qua đường kế tiếp; không tính là arXiv từ chối)", flush=True)
+        print(f"[proxy] {_route_name(proxy)}: {reason}, skipped for {QUARANTINE_SECONDS / 60:g} min "
+              f"(the request is retried through the next route; not counted as an arXiv refusal)", flush=True)
 
 
 _FOREVER = float("inf")  # dropped for the rest of the process (one step of the crawler)
@@ -252,8 +252,8 @@ def _proxy_failed(proxy: str, exc: BaseException) -> None:
     error message: "Tunnel connection failed: 402 Payment Required"."""
     m = _TUNNEL_STATUS.search(str(exc))
     status = int(m[1]) if m else 0
-    _proxy_refused(proxy, status, f"lỗi kết nối ({type(exc).__name__}"
-                   + (f", proxy trả HTTP {status})" if status else ")"))
+    _proxy_refused(proxy, status, f"connection error ({type(exc).__name__}"
+                   + (f", proxy returned HTTP {status})" if status else ")"))
 
 
 def _proxy_refused(proxy: str, status: int, reason: str) -> None:
@@ -264,15 +264,15 @@ def _proxy_refused(proxy: str, status: int, reason: str) -> None:
     on a 407, for 5 minutes otherwise) instead of trying its remaining IPs one by one."""
     n = _ACCOUNT_OF.get(proxy)
     if status == 402 and n:
-        _drop_account(n, "hết dung lượng hoặc gói chưa trả (proxy trả HTTP 402)", _FOREVER)
+        _drop_account(n, "out of data or plan unpaid (proxy returned HTTP 402)", _FOREVER)
         return
     if status == 407:
         with _bad_lock:
             new = _bad_until.get(proxy, 0.0) != _FOREVER
             _bad_until[proxy] = _FOREVER
         if new:
-            print(f"[proxy] {_route_name(proxy)}: proxy trả HTTP 407 (không nhận user/pass, hoặc IP đã bị "
-                  f"thay khỏi danh sách Webshare): bỏ IP này cho phần còn lại của bước", flush=True)
+            print(f"[proxy] {_route_name(proxy)}: proxy returned HTTP 407 (user/pass refused, or the IP was "
+                  f"replaced in the Webshare list): IP dropped for the rest of the step", flush=True)
     else:
         _quarantine(proxy, reason)
     if not n:
@@ -284,9 +284,9 @@ def _proxy_refused(proxy: str, status: int, reason: str) -> None:
         dead = [p for p in bad if _bad_until[p] == _FOREVER]
     if len(ips) > 1 and len(bad) >= min(ACCOUNT_BAD_IPS, len(ips)):
         if len(dead) >= min(ACCOUNT_BAD_IPS, len(ips)):
-            _drop_account(n, f"{len(dead)} IP trả HTTP 407 (user/pass sai?)", _FOREVER)
+            _drop_account(n, f"{len(dead)} IPs returned HTTP 407 (wrong user/pass?)", _FOREVER)
         elif len(bad) < len(ips):
-            _drop_account(n, f"{len(bad)} IP cùng lỗi kết nối", QUARANTINE_SECONDS)
+            _drop_account(n, f"{len(bad)} IPs with connection errors", QUARANTINE_SECONDS)
 
 
 def _drop_account(n: int, reason: str, seconds: float) -> None:
@@ -302,11 +302,11 @@ def _drop_account(n: int, reason: str, seconds: float) -> None:
         if seconds == _FOREVER:
             _accounts_off.add(n)
         left = len(WEBSHARE_ACCOUNTS) - len(_accounts_off)
-    how = "cho phần còn lại của bước" if seconds == _FOREVER else f"{seconds / 60:g} phút"
-    print(f"[proxy] Webshare tk{n}: {reason}: bỏ cả {len(ips)} IP của tài khoản này {how} "
-          f"(request đi đường khác; không tính là arXiv từ chối)", flush=True)
+    how = "for the rest of the step" if seconds == _FOREVER else f"for {seconds / 60:g} min"
+    print(f"[proxy] Webshare acct{n}: {reason}: all {len(ips)} IPs of this account dropped {how} "
+          f"(requests take another route; not counted as an arXiv refusal)", flush=True)
     if seconds == _FOREVER and not left and PROXY_LARGE_FILES:
-        print("[proxy] Mọi tài khoản Webshare đều đã bỏ: file lớn đi Colab/WARP như trước", flush=True)
+        print("[proxy] Every Webshare account is dropped: large files go through Colab/WARP as before", flush=True)
 
 
 # Routes refused by arXiv (HTTP 429, or 503 on several files): skipped by ProxyPool until
@@ -324,7 +324,7 @@ def _route_name(route: str) -> str:
     if route.endswith(f"{WARP_HOST}:{WARP_PORT}"):
         return "WARP"
     if route in _ACCOUNT_OF:
-        return f"Webshare tk{_ACCOUNT_OF[route]} {_mask(route)}"
+        return f"Webshare acct{_ACCOUNT_OF[route]} {_mask(route)}"
     return _mask(route)
 
 
@@ -444,12 +444,12 @@ def _aws_fallback(url: str, reason: str, own_failure: bool) -> None:
         if quarantine:
             _aws_strikes = 0
     if count <= 3 or count % 50 == 0:
-        other = ("Colab/WARP/Webshare" if _is_large(url) else "Colab/WARP") if _is_source(url) else "đường khác"
-        print(f"[AWS] {urlsplit(url).path}: {reason}; gửi lại qua {other}"
-              + (f" (lần thứ {count} trong bước này)" if count > 3 else ""), flush=True)
+        other = ("Colab/WARP/Webshare" if _is_large(url) else "Colab/WARP") if _is_source(url) else "another route"
+        print(f"[AWS] {urlsplit(url).path}: {reason}; sent again through {other}"
+              + (f" (time {count} in this step)" if count > 3 else ""), flush=True)
     ARXIV_EXPORT._log("aws_fallback", reason, 0, ARXIV_EXPORT.paused_seconds, url)
     if quarantine:
-        _quarantine(AWS_ROUTE, f"{AWS_MAX_STRIKES} lỗi của chính AWS liên tiếp")
+        _quarantine(AWS_ROUTE, f"{AWS_MAX_STRIKES} AWS failures in a row")
 
 
 def _aws_answered() -> None:
@@ -468,9 +468,9 @@ def _aws_refused_by_arxiv() -> None:
         _aws_blocked += 1
         turn_off = _aws_blocked >= 3 and not _aws_off
         if turn_off:
-            _aws_off = "arXiv trả HTTP 403 cho AWS nhưng vẫn cho Colab/WARP tải"
+            _aws_off = "arXiv returns HTTP 403 to AWS but still serves Colab/WARP"
     if turn_off:
-        print(f"[AWS] {_aws_off} (3 lần): tắt AWS cho phần còn lại của bước này", flush=True)
+        print(f"[AWS] {_aws_off} (3 times): AWS turned off for the rest of this step", flush=True)
 
 
 def _gateway_error(response) -> str:
@@ -489,7 +489,7 @@ def _gateway_error(response) -> str:
             message = str(response.json().get("message", ""))[:120]
         except Exception:
             pass
-    return " ".join(p for p in (f"AWS trả HTTP {response.status_code}", kind, message) if p)
+    return " ".join(p for p in (f"AWS returned HTTP {response.status_code}", kind, message) if p)
 
 
 def _wait_new_turn(url: str) -> None:
@@ -626,8 +626,8 @@ if _is_warp_running():
     if _socks_available():
         _UNLIMITED_LIST.append(f"socks5h://{WARP_HOST}:{WARP_PORT}")
     else:
-        print(f'[proxy] WARP đang mở ở {WARP_HOST}:{WARP_PORT} nhưng thiếu PySocks '
-              f'(pip install "requests[socks]"): bỏ qua WARP', flush=True)
+        print(f'[proxy] WARP is open at {WARP_HOST}:{WARP_PORT} but PySocks is missing '
+              f'(pip install "requests[socks]"): WARP not used', flush=True)
 
 # 2. Routes for the light API calls -> _UNLIMITED_LIST + every Webshare IP (ARXIV_PROXIES / proxies.txt)
 _EXTERNAL_PROXIES: list[str] = _load_external_proxies()
@@ -1091,8 +1091,8 @@ class _ArxivAdapter(HTTPAdapter):
         if chosen in _ACCOUNT_OF and response.status_code in (402, 407):
             # http:// URL through a proxy: Webshare returns the error as a response (arXiv never answers 402/407).
             response.close()
-            _proxy_refused(chosen, response.status_code, f"proxy trả HTTP {response.status_code}")
-            raise requests.exceptions.ProxyError(f"proxy trả HTTP {response.status_code}", request=request)
+            _proxy_refused(chosen, response.status_code, f"proxy returned HTTP {response.status_code}")
+            raise requests.exceptions.ProxyError(f"proxy returned HTTP {response.status_code}", request=request)
         response.arxiv_route = route
         return response
 
@@ -1106,7 +1106,7 @@ class _ArxivAdapter(HTTPAdapter):
             # ApiGateway.send() rewrites the URL and headers it is given: give it a copy.
             response = self.gateway_adapter.send(request.copy(), *args, **kwargs)
         except (requests.ConnectionError, requests.Timeout) as exc:
-            _aws_fallback(url, f"AWS không trả lời ({type(exc).__name__})", own_failure=True)
+            _aws_fallback(url, f"no answer from AWS ({type(exc).__name__})", own_failure=True)
             return None, False
         error = _gateway_error(response)
         if error:
@@ -1121,12 +1121,12 @@ class _ArxivAdapter(HTTPAdapter):
                 _large_urls.add(url)  # sent again through the large-file rotation (Colab/WARP + Webshare when on)
                 if _paper_of(url):
                     _large_papers.add(_paper_of(url))  # the paper's other versions: skip AWS
-            _aws_fallback(url, error + (" (quá 10 MB)" if too_large else ""), own_failure=not too_large)
+            _aws_fallback(url, error + (" (over 10 MB)" if too_large else ""), own_failure=not too_large)
             return None, False
         _aws_answered()
         if response.status_code == 403:  # arXiv refuses AWS's address? Ask through Colab/WARP.
             response.close()
-            _aws_fallback(url, "arXiv trả HTTP 403 qua AWS", own_failure=False)
+            _aws_fallback(url, "arXiv returned HTTP 403 through AWS", own_failure=False)
             return None, True
         # Callers, redirects and the response hook see arXiv's URL, not the gateway's.
         response.url = url
@@ -1162,18 +1162,18 @@ def _start_api_gateway():
                              access_key_secret=secret_key, verbose=False, **regions)
         # start(): in every region, reuses the gateway named after the site, or creates one.
         if not gateway.start():
-            raise RuntimeError("không vùng nào có gateway (key thiếu quyền API Gateway, hoặc vùng bị chặn?)")
+            raise RuntimeError("no region has a gateway (key without API Gateway permission, or region blocked?)")
         gateway.endpoints = _make_binary(gateway.endpoints, access_key, secret_key)
         if not gateway.endpoints:
-            raise RuntimeError(f"không gateway nào bật được kiểu nhị phân {AWS_BINARY_TYPE}")
+            raise RuntimeError(f"no gateway accepts the binary media type {AWS_BINARY_TYPE}")
     except Exception as exc:
-        print(f"[proxy] Lỗi khởi động AWS API Gateway: {type(exc).__name__}: {str(exc)[:200]}. "
-              f"Sẽ dùng ProxyPool thay thế.", flush=True)
+        print(f"[proxy] AWS API Gateway start-up error: {type(exc).__name__}: {str(exc)[:200]}. "
+              f"Using ProxyPool instead.", flush=True)
         return None
-    what = "API arXiv và file nguồn < 10 MB" if AWS_FILES else "API arXiv (file nguồn: tắt)"
-    print(f"[proxy] Đã khởi động AWS API Gateway thành công: {len(gateway.endpoints)} vùng"
+    what = "arXiv API and source files < 10 MB" if AWS_FILES else "arXiv API (source files: off)"
+    print(f"[proxy] AWS API Gateway started: {len(gateway.endpoints)} regions"
           + (f" ({', '.join(AWS_REGIONS)})" if AWS_REGIONS else "") + ", "
-          f"{what} đi qua AWS.", flush=True)
+          f"{what} go through AWS.", flush=True)
     return gateway
 
 
@@ -1208,11 +1208,11 @@ def _make_binary(endpoints: list[str], access_key: str, secret_key: str) -> list
             except Exception as exc:
                 failed.append(f"{endpoint.split('.')[2]}: {type(exc).__name__}")
     if failed:
-        print(f"[proxy] AWS: bỏ {len(failed)} gateway không bật được kiểu nhị phân "
+        print(f"[proxy] AWS: {len(failed)} gateways dropped, binary media type could not be set "
               f"({'; '.join(failed)[:300]})", flush=True)
     if changed:
-        print(f"[proxy] AWS: đã bật kiểu nhị phân {AWS_BINARY_TYPE} cho {changed} gateway; "
-              f"chờ 15 s cho cấu hình mới có hiệu lực", flush=True)
+        print(f"[proxy] AWS: binary media type {AWS_BINARY_TYPE} set on {changed} gateways; "
+              f"waiting 15 s for the change to take effect", flush=True)
         time.sleep(15)
     return ready
 
@@ -1242,15 +1242,15 @@ def _announce_large_files() -> None:
         return
     _announced = True
     if not WEBSHARE_ACCOUNTS:
-        print("[proxy] ARXIV_PROXY_LARGE_FILES bật nhưng không có proxy nào: file lớn đi Colab/WARP", flush=True)
+        print("[proxy] ARXIV_PROXY_LARGE_FILES is on but there is no proxy: large files go through Colab/WARP", flush=True)
     elif not _gateway or not AWS_FILES:
-        print("[proxy] ARXIV_PROXY_LARGE_FILES bật nhưng file nguồn không qua AWS (cần DUNG_AWS + AWS_TAI_FILE): "
-              "không biết trước file nào > 10 MB, mọi file đi Colab/WARP như cũ", flush=True)
+        print("[proxy] ARXIV_PROXY_LARGE_FILES is on but source files do not go through AWS (needs the AWS keys and "
+              "ARXIV_AWS_FILES=1): files > 10 MB cannot be told apart, every file goes through Colab/WARP", flush=True)
     else:
         sizes = " + ".join(str(len(ips)) for ips in WEBSHARE_ACCOUNTS)
         names = ", ".join(_route_name(r) for r in _UNLIMITED_LIST)
-        print(f"[proxy] File > 10 MB: xoay vòng {names} và {len(WEBSHARE_ACCOUNTS)} tài khoản Webshare "
-              f"({sizes} IP), mỗi tài khoản một lượt như Colab/WARP; nhịp chung với arXiv không đổi", flush=True)
+        print(f"[proxy] Files > 10 MB: rotating {names} and {len(WEBSHARE_ACCOUNTS)} Webshare accounts "
+              f"({sizes} IPs), each account one turn like Colab/WARP; the shared arXiv pace is unchanged", flush=True)
 
 
 def get_with_retry(session: requests.Session, url: str, *, params=None,
